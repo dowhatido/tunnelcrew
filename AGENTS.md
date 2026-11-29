@@ -95,3 +95,11 @@
 2. 后端自动化测试结果（规则校验、81 环/582 环黄金基准、5 类故障注入、3 次连跑一致性）；
 3. 前端是否完成**可见文案逐项审查**与 **`ego lite` 真实页面五态验证**（附控制台 0 报错与版本号确认）；
 4. `$vibe-coding-governance` 合规门禁检查结果（`check_compliance.py` / `governance.py change check`）。
+
+### 常用开发、启动与验证命令
+
+- **启动本地桌面服务（仅回环 127.0.0.1）**：`cd "/Users/qingchen/Downloads/隧检/tunnelcrew" && .venv/bin/uvicorn backend.app:app --host 127.0.0.1 --port 8000`
+- **服务健康检查**：`curl -sS http://127.0.0.1:8000/api/health`
+- **后端全量测试**：`cd "/Users/qingchen/Downloads/隧检/tunnelcrew" && .venv/bin/pytest -q tests/`
+- **前端类型检查与构建**：`cd "/Users/qingchen/Downloads/隧检/tunnelcrew/web" && npx tsc --noEmit && npm run build`
+- **使用唯一指定浏览器打开**：`open -a "/Applications/ego lite.app" "http://127.0.0.1:8000/"`

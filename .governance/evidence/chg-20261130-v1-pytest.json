@@ -1,0 +1,26 @@
+{
+  "argv": [
+    ".venv/bin/pytest",
+    "-q",
+    "tests/"
+  ],
+  "argv_sha256": "d50baf9ec1cb395a415f0acaa228908ad5e9199643fdc41bbe147323ce2f57aa",
+  "artifacts": [],
+  "duration_ms": 4175,
+  "environment": "local",
+  "exit_code": 0,
+  "finished_at": "2026-11-29T18:50:36.523924Z",
+  "git_commit": "71285ac5353d022f4cdff2b2d5e9dff777a253ef",
+  "id": "7ba96691-8125-46a0-9995-3cbaf27a6880",
+  "profile": "pytest",
+  "schema": "governance.evidence-receipt.v1",
+  "started_at": "2026-11-29T18:50:32.348888Z",
+  "status": "passed",
+  "stderr_bytes": 0,
+  "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "stdout_bytes": 611,
+  "stdout_sha256": "f303364e9f87aef5ff58c15f0a93dc42172a9537ccc500d6992973c7f27b8b8a",
+  "workspace_dirty": true,
+  "workspace_fingerprint": "8c50eac6d991a581b96d49d805699e7e1611b978f1d37212caec47b395eede47",
+  "workspace_vcs": "git"
+}

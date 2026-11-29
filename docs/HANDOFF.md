@@ -70,3 +70,20 @@
 - `tdd`：用于阶段 1、阶段 2 后端算法与 Harness 故障注入包的测试驱动实现；
 - `design-forge` 与 `design-pipeline`：用于阶段 3 前端界面工艺与交付前 `LAW.md` 门禁自检；
 - `ego-browser`：用于阶段 4 在 `ego lite` 中完成真实浏览器交互验证与截图审查。
+
+---
+
+## 6. v1.0 全栈交付收口记录（2026-11-30 已完成）
+
+- **交付状态**：`CHG-20261130-tunnelcrew-v1-build` 已全部完成并通过治理 `completion` 与 `final` 门禁（`status: completed`）。
+- **已验证基线**：
+  - 后端与黄金真值全量测试：`.venv/bin/pytest -q tests/` → `12 passed`（约 3.5 秒，覆盖 81 环/582 环/边界红线、5 类故障包、3 轮上限、CSRF/脱敏、AST/沙箱隔离、视觉 HITL、四产物与回放）。
+  - `.env` DeepSeek 实网探活：`provider_id=deepseek`, `model=deepseek-flash`, `key_masked=sk-...5110`, `status=VERIFIED`, `latency_ms=903`。
+  - 前端构建与门禁：`cd web && npx tsc --noEmit && npm run build` 0 错误，产物 `web/dist/assets/index-2wN3-ZJ0.js` / `index-BVzGUmBn.css`。
+  - `ego lite` 双视口（`1440×900` / `1280×800`）五态实测全绿，控制台 0 报错，0 横向溢出，0 黑名单词。
+- **日常启停与复测命令**：
+  - 启动服务：`cd "/Users/qingchen/Downloads/隧检/tunnelcrew" && .venv/bin/uvicorn backend.app:app --host 127.0.0.1 --port 8000`
+  - 健康检查：`curl -sS http://127.0.0.1:8000/api/health`
+  - 后端全量复测：`cd "/Users/qingchen/Downloads/隧检/tunnelcrew" && .venv/bin/pytest -q tests/`
+  - 前端重建：`cd "/Users/qingchen/Downloads/隧检/tunnelcrew/web" && npx tsc --noEmit && npm run build`
+  - 桌面查看页面：`open -a "/Applications/ego lite.app" "http://127.0.0.1:8000/"`
