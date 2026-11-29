@@ -19,6 +19,7 @@ data/runs.db-shm
 data/runs.db-wal
 data/runs/
 data/vision_out/
+data/uploads/
 data/.provider_secrets.json
 data/providers.json
 .env

@@ -1,0 +1,493 @@
+# -*- coding: utf-8 -*-
+"""阶段 2 后端 Harness、视觉双引擎、SQLite 审计与 FastAPI 全量自动化验收测试。"""
+
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import openpyxl
+import pytest
+from fastapi.testclient import TestClient
+
+from backend import ast_sandbox, calc_oracle, rules_loader
+from backend.agents import verify_and_lock_report
+from backend.app import create_app
+from backend.providers import ProviderManager
+from backend.storage import AuditStorage, PROJECT_ROOT
+
+
+@pytest.fixture()
+def test_env(tmp_path: Path):
+    """隔离临时 SQLite、运行产物目录与供应商配置文件，避免污染正式工作库。"""
+    db_path = tmp_path / "runs.db"
+    runs_dir = tmp_path / "runs"
+    cfg_path = tmp_path / "providers.json"
+    sec_path = tmp_path / ".provider_secrets.json"
+    app = create_app(
+        db_path=db_path,
+        runs_dir=runs_dir,
+        uploaded_dir=tmp_path / "uploads",
+        providers_config_path=cfg_path,
+        providers_secrets_path=sec_path,
+        dotenv_path=tmp_path / "empty.env",
+        seed_presets=True,
+    )
+    with TestClient(app) as client:
+        yield app, client, tmp_path
+
+
+def test_startup_preset_seeding_and_crash_recovery(tmp_path: Path) -> None:
+    """空库启动自动生成 2 条真实 81 环归档（正常 + E-401），且启动恢复把遗留非终态收敛为 FAILED（服务中断）。"""
+    db_path = tmp_path / "recover.db"
+    runs_dir = tmp_path / "runs"
+    storage = AuditStorage(db_path=db_path)
+    storage.create_run("run_crashed_1", "case1_cecs81", "81环", "abc", "cecs788_v1.0")
+    storage.update_run_state("run_crashed_1", "EXECUTING", rounds=1)
+
+    recovered = storage.recover_interrupted_runs()
+    assert recovered == ["run_crashed_1"]
+    r = storage.get_run("run_crashed_1")
+    assert r is not None
+    assert r["status"] == "FAILED"
+    assert "服务中断" in (r["error_message"] or "")
+
+    # 软删除 is_archived 与恢复
+    assert storage.set_archived("run_crashed_1", True) is True
+    assert all(x["run_id"] != "run_crashed_1" for x in storage.list_runs(include_archived=False))
+    assert any(x["run_id"] == "run_crashed_1" for x in storage.list_runs(include_archived=True))
+    assert storage.set_archived("run_crashed_1", False) is True
+
+    # 空库启动自动预置 2 条真实 81 环记录
+    app = create_app(
+        db_path=tmp_path / "fresh.db",
+        runs_dir=runs_dir,
+        uploaded_dir=tmp_path / "uploads_fresh",
+        providers_config_path=tmp_path / "p.json",
+        providers_secrets_path=tmp_path / "s.json",
+        dotenv_path=tmp_path / "empty_fresh.env",
+        seed_presets=True,
+    )
+    with TestClient(app) as client:
+        resp = client.get("/api/runs")
+        assert resp.status_code == 200
+        runs = resp.json()["runs"]
+        assert len(runs) == 2
+        assert all(x["status"] == "DELIVERED" and x["is_preset"] is True for x in runs)
+        faults = {x["fault_mode"] for x in runs}
+        assert faults == {None, "E-401"}
+
+
+def test_providers_security_csrf_masking_and_base_url_reset(test_env, monkeypatch: pytest.MonkeyPatch) -> None:
+    """验收-001/004：外部 Origin/Host 返回 403；换 base_url 强清旧 Key；一键撤销；全链路零明文泄露。"""
+    app, client, tmp_path = test_env
+
+    # 1. 外部 Origin CSRF 拦截 -> 403
+    r_csrf = client.post(
+        "/api/providers",
+        headers={"Origin": "https://evil.example"},
+        json={"provider_id": "deepseek", "model": "deepseek-chat"},
+    )
+    assert r_csrf.status_code == 403
+
+    # 外部 Host 拦截 -> 403
+    r_host = client.get("/api/providers", headers={"Host": "evil.example:8000"})
+    assert r_host.status_code == 403
+
+    # 2. 保存供应商与分角色路由，绝不返回明文 Key
+    fake_secret = "sk-unit-test-secret-99887766"
+    r_save = client.post(
+        "/api/providers",
+        json={
+            "default_provider_id": "bailian",
+            "provider_id": "bailian",
+            "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+            "model": "qwen-plus",
+            "api_key": fake_secret,
+            "role_overrides": {
+                "vision": {"provider_id": "bailian", "model": "qwen-vl-max"},
+                "coder": {"provider_id": "deepseek", "model": "deepseek-chat"},
+            },
+        },
+    )
+    assert r_save.status_code == 200
+    assert fake_secret not in r_save.text
+    p_bailian = next(p for p in r_save.json()["providers"] if p["provider_id"] == "bailian")
+    assert p_bailian["configured"] is True
+    assert p_bailian["key_masked"] == "sk-...7766"
+
+    # 3. 探活修改 base_url 且不传新 Key -> 拒绝复用旧 Key（400）
+    r_probe_hijack = client.post(
+        "/api/providers/probe",
+        json={"provider_id": "bailian", "base_url": "https://attacker.example/v1"},
+    )
+    assert r_probe_hijack.status_code == 400
+
+    # 4. 修改 base_url 保存且不传新 Key -> 强制清空旧 Key
+    r_url_chg = client.post(
+        "/api/providers",
+        json={"provider_id": "bailian", "base_url": "https://new-endpoint.example/v1"},
+    )
+    assert r_url_chg.status_code == 200
+    assert r_url_chg.json()["cleared_old_key"] is True
+    p_after = next(p for p in r_url_chg.json()["providers"] if p["provider_id"] == "bailian")
+    assert p_after["configured"] is False
+    assert p_after["key_masked"] == ""
+
+    # 5. 一键撤销密钥
+    client.post("/api/providers", json={"provider_id": "zhipu", "api_key": "sk-zhipu-12345678"})
+    r_rev = client.post("/api/providers", json={"provider_id": "zhipu", "revoke_key": True})
+    assert r_rev.status_code == 200
+    p_zhipu = next(p for p in r_rev.json()["providers"] if p["provider_id"] == "zhipu")
+    assert p_zhipu["status"] == "REVOKED"
+    assert p_zhipu["configured"] is False
+
+    # 6. 凭据优先级测试：环境变量 > .env > secrets_file
+    dot_path = tmp_path / "test.env"
+    dot_path.write_text("DEEPSEEK_API_KEY=sk-from-dotenv-1111\n", encoding="utf-8")
+    sec_path = tmp_path / "prio_secrets.json"
+    sec_path.write_text(json.dumps({"deepseek": "sk-from-file-2222"}), encoding="utf-8")
+
+    monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+    pm1 = ProviderManager(config_path=tmp_path / "prio_cfg.json", secrets_path=sec_path, dotenv_path=dot_path)
+    k1, src1 = pm1._get_effective_key("deepseek")
+    assert k1 == "sk-from-dotenv-1111" and src1 == "dotenv"
+
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-from-osenv-3333")
+    pm2 = ProviderManager(config_path=tmp_path / "prio_cfg2.json", secrets_path=sec_path, dotenv_path=dot_path)
+    k2, src2 = pm2._get_effective_key("deepseek")
+    assert k2 == "sk-from-osenv-3333" and src2 == "env"
+
+
+def test_datasets_builtin_upload_gbk_xlsx_and_guards(test_env) -> None:
+    """验收-006/007/008：3 套黄金算例加载、CSV(GBK)/XLSX 上传、E-104/E-201 拦截、0 与 null 区分。"""
+    _, client, _ = test_env
+
+    # 1. 内置 3 套算例
+    r_list = client.get("/api/datasets")
+    assert r_list.status_code == 200
+    by_id = {d["dataset_id"]: d for d in r_list.json()["datasets"]}
+    assert by_id["case1_cecs81"]["ring_count"] == 81
+    assert by_id["case2_shanghai582"]["ring_count"] == 582
+    assert by_id["case3_boundary_redline"]["ring_count"] == 24
+    assert by_id["case3_boundary_redline"]["zero_value_count"] >= 1
+    assert by_id["case3_boundary_redline"]["null_value_count"] >= 1
+    assert by_id["case3_boundary_redline"]["unknown_defect_count"] >= 1
+
+    # 2. 上传 GBK 编码 CSV（含 mm 自动换算、0 与空值、未知病害）
+    csv_gbk = (
+        "ring_id,block_id,defect_type,width_mm,convergence_val,convergence_unit,note\n"
+        "1,B1,crack,0.0,,,已检无裂缝\n"
+        "2,B2,crack,,,,缺失未检\n"
+        "3,B2,convergence,,18.6,mm,毫米收敛自动换算\n"
+        "4,L1,mystery_defect,0.4,,,未知类型\n"
+    ).encode("gbk")
+    r_up = client.post("/api/datasets", files={"file": ("demo_gbk.csv", csv_gbk, "text/csv")})
+    assert r_up.status_code == 200
+    ds = r_up.json()["dataset"]
+    assert ds["ring_count"] == 4
+    assert ds["zero_value_count"] == 1
+    assert ds["null_value_count"] == 1
+    assert ds["unknown_defect_count"] == 1
+
+    # 3. 上传 XLSX
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.append(["ring_id", "block_id", "defect_type", "width_mm"])
+    ws.append([10, "L1", "crack", 0.35])
+    bio = io.BytesIO()
+    wb.save(bio)
+    r_xlsx = client.post("/api/datasets", files={"file": ("demo.xlsx", bio.getvalue(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")})
+    assert r_xlsx.status_code == 200
+    assert r_xlsx.json()["dataset"]["ring_count"] == 1
+
+    # 4. 缺必选列 -> E-104
+    bad_cols = b"foo,bar\n1,2\n"
+    r_e104 = client.post("/api/datasets", files={"file": ("bad.csv", bad_cols, "text/csv")})
+    assert r_e104.status_code == 400
+    assert r_e104.json()["detail"]["error_code"] == "E-104"
+
+    # 5. 物理量纲越界（permille_D > 30 与裂缝宽度 1000x 错位）-> E-201
+    bad_unit = b"ring_id,defect_type,convergence_val,convergence_unit\n1,convergence,45.0,permille_D\n"
+    r_e201a = client.post("/api/datasets", files={"file": ("u1.csv", bad_unit, "text/csv")})
+    assert r_e201a.status_code == 400
+    assert r_e201a.json()["detail"]["error_code"] == "E-201"
+
+    bad_crack = b"ring_id,defect_type,width_mm\n1,crack,300.0\n"
+    r_e201b = client.post("/api/datasets", files={"file": ("u2.csv", bad_crack, "text/csv")})
+    assert r_e201b.status_code == 400
+    assert r_e201b.json()["detail"]["error_code"] == "E-201"
+
+    # 6. 拒绝旧版 .xls
+    r_xls = client.post("/api/datasets", files={"file": ("old.xls", b"dummy", "application/vnd.ms-excel")})
+    assert r_xls.status_code == 400
+
+
+def test_vision_anti_cheat_opencv_and_hitl_gate(test_env) -> None:
+    """验收-009/010/011/012：推理期绝对零引用 eval_gt_masks；无比例尺不编毫米；HITL 挂起与确认推进。"""
+    app, client, _ = test_env
+
+    # 防作弊静态审计：backend/vision.py 严禁出现 eval_gt_masks 或 _mask
+    vision_src = (PROJECT_ROOT / "backend" / "vision.py").read_text(encoding="utf-8")
+    assert "eval_gt_masks" not in vision_src
+    assert "_mask" not in vision_src
+
+    # 演示照片清单
+    r_demo = client.get("/api/demo-photos")
+    assert r_demo.status_code == 200
+    photos = r_demo.json()["photos"]
+    assert len(photos) == 9
+    assert all("offline_gt_mask" not in p for p in photos)
+
+    # 分析 P06（无比例尺）-> 物理尺寸必须全为 null，needs_confirm=True，生成标注图
+    r_p06 = client.post("/api/vision/analyze", json={"demo_photo_id": "P06"})
+    assert r_p06.status_code == 200
+    p06 = r_p06.json()
+    assert p06["needs_confirm"] is True
+    assert p06["mm_per_pixel"] is None
+    assert all(v is None for v in p06["measurements"].values())
+    assert client.get(p06["annotated_url"]).status_code == 200
+
+    # 分析 P07（5.0.12 红线剥落）-> redline_flags 非空，needs_confirm=True
+    r_p07 = client.post("/api/vision/analyze", json={"demo_photo_id": "P07"})
+    assert r_p07.status_code == 200
+    p07 = r_p07.json()
+    assert p07["needs_confirm"] is True
+    assert len(p07["redline_flags"]) >= 1
+
+    # 启动带 P06 的运行 -> 挂起在 AWAITING_VISION_CONFIRM，并验证并发互斥锁 409
+    r_start = client.post(
+        "/api/runs",
+        json={"dataset_id": "case3_boundary_redline", "photo_ids": ["P06"], "use_deterministic": True},
+    )
+    assert r_start.status_code == 200
+    run_id = r_start.json()["run_id"]
+
+    # 等待进入 AWAITING_VISION_CONFIRM
+    deadline = time.monotonic() + 5.0
+    while time.monotonic() < deadline:
+        det = client.get(f"/api/runs/{run_id}/detail").json()
+        if det["run"]["status"] == "AWAITING_VISION_CONFIRM":
+            break
+        time.sleep(0.05)
+    assert det["run"]["status"] == "AWAITING_VISION_CONFIRM"
+
+    # 验收-016：挂起期间并发发起第二个任务必返 HTTP 409
+    r_busy = client.post("/api/runs", json={"dataset_id": "case1_cecs81", "use_deterministic": True})
+    assert r_busy.status_code == 409
+
+    # 提交人工复核确认 -> 自动推进至 DELIVERED
+    r_conf = client.post(
+        f"/api/runs/{run_id}/confirm-vision",
+        json={
+            "decisions": [
+                {
+                    "photo_id": "P06",
+                    "action": "confirm",
+                    "defect_type": "leakage",
+                    "leakage_state": 3,
+                    "mm_per_pixel": 0.25,
+                    "area_m2": 0.22,
+                    "note": "人工标定确认",
+                }
+            ]
+        },
+    )
+    assert r_conf.status_code == 200
+    assert r_conf.json()["remaining_pending"] == 0
+
+    deadline = time.monotonic() + 10.0
+    while time.monotonic() < deadline:
+        det = client.get(f"/api/runs/{run_id}/detail").json()
+        if det["run"]["status"] in ("DELIVERED", "FAILED"):
+            break
+        time.sleep(0.1)
+    assert det["run"]["status"] == "DELIVERED"
+    assert det["vision_items"][0]["status"] == "CONFIRMED"
+    assert det["vision_items"][0]["ledger_code"] == "P1"
+
+
+def test_ast_gate_and_sandbox_isolation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """验收-014/015：AST 拦截危险导入/越界 open；沙箱超时强杀与环境变量彻底清洗。"""
+    for bad_code in (
+        "import socket\nprint(1)\n",
+        "import subprocess\nsubprocess.run(['ls'])\n",
+        "open('/etc/passwd').read()\n",
+        "eval('1+1')\n",
+        "__import__('os').system('id')\n",
+    ):
+        chk = ast_sandbox.check_ast_safety(bad_code)
+        assert chk["passed"] is False
+        assert chk["error_code"] == "E-301"
+        assert chk["errors"][0]["line"] >= 1
+
+    # 死循环超时强杀
+    t0 = time.monotonic()
+    sbx_to = ast_sandbox.run_in_sandbox("while True:\n    pass\n", tmp_path / "loop", {}, {}, timeout_s=1.2)
+    elapsed = time.monotonic() - t0
+    assert sbx_to["ok"] is False
+    assert sbx_to["outcome"] == "timeout"
+    assert elapsed < 4.0
+
+    # 环境变量清洗：宿主机存在 API Key 时沙箱内完全不可见
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-host-leak-guard-9999")
+    monkeypatch.setenv("DASHSCOPE_API_KEY", "sk-dash-leak-guard-8888")
+    probe_code = (
+        "import json\n"
+        "from pathlib import Path\n"
+        "env_dump = {}\n"
+        "try:\n"
+        "    import os\n"
+        "    env_dump = dict(os.environ)\n"
+        "except Exception:\n"
+        "    pass\n"
+        "Path('result.json').write_text(json.dumps({'keys': list(env_dump.keys()), 'has_secret': 'DEEPSEEK_API_KEY' in env_dump or 'DASHSCOPE_API_KEY' in env_dump}))\n"
+    )
+    sbx_env = ast_sandbox.run_in_sandbox(probe_code, tmp_path / "envchk", {}, {}, timeout_s=5.0)
+    assert sbx_env["ok"] is True
+    assert sbx_env["result"]["has_secret"] is False
+
+
+def test_all_five_fault_drills_and_max_rounds_cap(test_env) -> None:
+    """验收-017~021：5 类故障演练（E-001/E-104/E-201/E-301/E-401）全部按预期拦截或第 2 轮自修复；3 轮硬上限拦截。"""
+    app, client, _ = test_env
+    orch = app.state.orchestrator
+
+    # 1. E-001 规则篡改直接拦截
+    r_e001 = orch.start_run("case1_cecs81", fault_mode="E-001", use_deterministic=True, blocking=True)
+    d_e001 = orch.load_run_detail(r_e001["run_id"])
+    assert d_e001["run"]["status"] == "FAILED"
+    assert d_e001["run"]["error_code"] == "E-001"
+
+    # 2. E-104 缺必选列直接拦截
+    r_e104 = orch.start_run("case1_cecs81", fault_mode="E-104", use_deterministic=True, blocking=True)
+    d_e104 = orch.load_run_detail(r_e104["run_id"])
+    assert d_e104["run"]["status"] == "FAILED"
+    assert d_e104["run"]["error_code"] == "E-104"
+
+    # 3. E-201 上海 582 环量纲错位第 1 轮拦截 -> 第 2 轮修复 TSI=3.97
+    r_e201 = orch.start_run("case2_shanghai582", fault_mode="E-201", use_deterministic=True, blocking=True)
+    d_e201 = orch.load_run_detail(r_e201["run_id"])
+    assert d_e201["run"]["status"] == "DELIVERED"
+    assert d_e201["run"]["rounds"] == 2
+    assert abs(d_e201["result"]["cross_methods"]["tsi"]["tsi"] - 3.97) < 1e-4
+    diff_e201 = orch.load_run_diff(r_e201["run_id"])
+    assert len(diff_e201["revisions"]) == 2
+    assert diff_e201["revisions"][1]["diff_from_prev"] != ""
+
+    # 4. E-301 脚本运行期崩溃第 1 轮拦截 -> 第 2 轮自动修复
+    r_e301 = orch.start_run("case1_cecs81", fault_mode="E-301", use_deterministic=True, blocking=True)
+    d_e301 = orch.load_run_detail(r_e301["run_id"])
+    assert d_e301["run"]["status"] == "DELIVERED"
+    assert d_e301["run"]["rounds"] == 2
+    assert orch.load_run_diff(r_e301["run_id"])["revisions"][1]["diff_from_prev"] != ""
+
+    # 5. E-401 81 环边界舍入偏差抓出 112/116 环 -> 第 2 轮修复 81/81 一致 & 3 对策区段精确一致
+    r_e401 = orch.start_run("case1_cecs81", fault_mode="E-401", use_deterministic=True, blocking=True)
+    d_e401 = orch.load_run_detail(r_e401["run_id"])
+    assert d_e401["run"]["status"] == "DELIVERED"
+    assert d_e401["run"]["rounds"] == 2
+    r1_hist = d_e401["verify_result"]["round_histories"][0]
+    assert r1_hist["anomaly_rings"] == [112, 116]
+    secs = [(s["start_ring"], s["end_ring"], s["grade"]) for s in d_e401["result"]["countermeasure_sections"]]
+    assert secs == [(100, 109, 3), (110, 160, 5), (161, 180, 3)]
+
+    # 6. 连续 3 轮无法修复 -> 严格在 round=3 收敛 FAILED，绝不进入第 4 轮
+    r_cap = orch.start_run("case1_cecs81", fault_mode="E-401", use_deterministic=True, force_unfixable=True, blocking=True)
+    d_cap = orch.load_run_detail(r_cap["run_id"])
+    assert d_cap["run"]["status"] == "FAILED"
+    assert d_cap["run"]["rounds"] == 3
+    assert len(orch.load_run_diff(r_cap["run_id"])["revisions"]) == 3
+    assert "失败分析报告" in d_cap["report_md"]
+
+
+def test_three_run_consistency_trace_artifacts_standalone_and_replay(test_env, tmp_path: Path) -> None:
+    """验收-024/025/030/031/032：3 次连跑 0 差异、四级溯源、9 段锁数报告、四产物下载与脱机复算、断网回放与 SSE 续传。"""
+    app, client, _ = test_env
+    orch = app.state.orchestrator
+
+    # 1. 同输入连跑 3 次一致性对比
+    run_ids = [
+        orch.start_run("case1_cecs81", use_deterministic=True, blocking=True)["run_id"]
+        for _ in range(3)
+    ]
+    cmp_ab = client.get(f"/api/runs/compare?run_a={run_ids[0]}&run_b={run_ids[1]}").json()
+    cmp_bc = client.get(f"/api/runs/compare?run_a={run_ids[1]}&run_b={run_ids[2]}").json()
+    assert cmp_ab["all_identical"] is True and cmp_ab["ring_mismatch_count"] == 0
+    assert cmp_bc["all_identical"] is True and cmp_bc["ring_mismatch_count"] == 0
+
+    rid = run_ids[0]
+    detail = client.get(f"/api/runs/{rid}/detail").json()
+
+    # 2. 9 段中文报告 + 后置锁数防篡改
+    report_md = detail["report_md"]
+    for idx in range(1, 10):
+        assert f"## {idx}." in report_md
+    assert "复核签发栏" in report_md
+    tampered = report_md.replace("110~160", "110~140")
+    restored, ok_chk, violations = verify_and_lock_report(tampered, detail["result"], report_md)
+    assert ok_chk is False and len(violations) >= 1 and "110~160" in restored
+
+    # 3. 四级溯源穿透
+    tr = client.get(f"/api/runs/{rid}/trace").json()
+    assert "ring:112" in tr["traces"]
+    assert "section:110-160" in tr["traces"]
+    assert "metric:tsi" in tr["traces"]
+    assert "metric:cloud_copula" in tr["traces"]
+    t112 = tr["traces"]["ring:112"]
+    assert t112["rule_id"] == "T/CECS788-5.0.4"
+    assert t112["code_start_line"] > 0 and t112["code_end_line"] >= t112["code_start_line"]
+    assert "@rule" in t112["code_snippet"]
+
+    # 4. 四类产物白名单下载、sha256 一致、非法文件 404、脱机独立运行 calc_agent.py
+    art_map = {a["name"]: a for a in detail["artifacts"]}
+    assert set(art_map.keys()) == {"report.md", "calc_agent.py", "run.jsonl", "verify_result.json"}
+    downloaded_code = ""
+    for name, meta in art_map.items():
+        resp = client.get(f"/api/runs/{rid}/artifacts/{name}")
+        assert resp.status_code == 200
+        assert resp.headers.get("x-content-type-options") == "nosniff"
+        assert hashlib.sha256(resp.content).hexdigest() == meta["sha256"]
+        if name == "calc_agent.py":
+            downloaded_code = resp.text
+
+    assert client.get(f"/api/runs/{rid}/artifacts/secret.env").status_code == 404
+
+    # 脱机复算 downloaded calc_agent.py
+    standalone_dir = tmp_path / "standalone_verify"
+    standalone_dir.mkdir(parents=True, exist_ok=True)
+    (standalone_dir / "calc_agent.py").write_text(downloaded_code, encoding="utf-8")
+    ds_payload = app.state.datasets.get_dataset("case1_cecs81")["payload"]
+    rules_dict = rules_loader.load_rules("cecs788_v1.0")
+    (standalone_dir / "input.json").write_text(json.dumps(ds_payload, ensure_ascii=False), encoding="utf-8")
+    (standalone_dir / "rules.json").write_text(json.dumps(rules_dict, ensure_ascii=False), encoding="utf-8")
+    env = dict(os.environ)
+    env["PYTHONPATH"] = str((PROJECT_ROOT / "backend").resolve())
+    proc = subprocess.run([sys.executable, "calc_agent.py"], cwd=str(standalone_dir), env=env, capture_output=True, text=True, timeout=15)
+    assert proc.returncode == 0, proc.stderr
+    repro = json.loads((standalone_dir / "result.json").read_text(encoding="utf-8"))
+    oracle = calc_oracle.evaluate_all(ds_payload, rules_dict)
+    assert repro["interval_level"] == oracle["interval_level"]
+    assert len(repro["ring_results"]) == 81
+
+    # 5. SSE Last-Event-ID 续传 + 离线回放 + 不存在 run_id 返回 404
+    sse_full = client.get(f"/api/runs/{rid}/events").text
+    data_lines = [ln for ln in sse_full.splitlines() if ln.startswith("data: ")]
+    assert len(data_lines) >= 6
+    sse_resume = client.get(f"/api/runs/{rid}/events", headers={"Last-Event-ID": "3"}).text
+    resumed_events = [json.loads(ln[6:]) for ln in sse_resume.splitlines() if ln.startswith("data: ")]
+    assert all(ev["seq"] > 3 for ev in resumed_events)
+
+    replay_resp = client.get(f"/api/runs/{rid}/replay?speed=instant")
+    assert replay_resp.status_code == 200
+    replayed = [json.loads(ln[6:]) for ln in replay_resp.text.splitlines() if ln.startswith("data: ")]
+    assert len(replayed) == len(data_lines)
+    assert all(ev["payload"].get("replay") is True for ev in replayed)
+
+    assert client.get("/api/runs/nonexistent_run_999/replay").status_code == 404

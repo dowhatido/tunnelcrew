@@ -1,0 +1,282 @@
+import type {
+  CompareRunsResponse,
+  DatasetSummary,
+  DemoPhotoItem,
+  DiffResponse,
+  ProbeResponse,
+  ProvidersResponse,
+  ReplaySpeed,
+  RoleOverrideValue,
+  RulesResponse,
+  RunDetailResponse,
+  RunSummary,
+  SseEventEnvelope,
+  TraceResponse,
+  VisionEvidence,
+} from './types';
+
+async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, init);
+  if (!res.ok) {
+    let message = `请求未成功（状态码 ${res.status}）`;
+    try {
+      const data = await res.json();
+      if (typeof data?.detail === 'string') {
+        message = data.detail;
+      } else if (typeof data?.detail?.message === 'string') {
+        message = data.detail.message;
+      } else if (typeof data?.message === 'string') {
+        message = data.message;
+      }
+    } catch {
+      // keep default chinese error message
+    }
+    throw new Error(message);
+  }
+  return (await res.json()) as T;
+}
+
+export async function fetchRules(version?: string): Promise<RulesResponse> {
+  const query = version ? `?version=${encodeURIComponent(version)}` : '';
+  return requestJson<RulesResponse>(`/api/rules${query}`);
+}
+
+export async function fetchDatasets(): Promise<DatasetSummary[]> {
+  const raw = await requestJson<{ datasets: DatasetSummary[] }>('/api/datasets');
+  return raw.datasets ?? [];
+}
+
+export async function uploadDataset(file: File): Promise<DatasetSummary> {
+  const form = new FormData();
+  form.append('file', file);
+  const raw = await requestJson<{ dataset: DatasetSummary }>('/api/datasets', {
+    method: 'POST',
+    body: form,
+  });
+  return raw.dataset;
+}
+
+export async function fetchDemoPhotos(): Promise<DemoPhotoItem[]> {
+  const raw = await requestJson<{ photos: DemoPhotoItem[] }>('/api/demo-photos');
+  return raw.photos ?? [];
+}
+
+export async function analyzeDemoPhoto(params: {
+  demo_photo_id: string;
+  ring_id?: number;
+  block_id?: string;
+  mm_per_pixel?: number | null;
+}): Promise<VisionEvidence> {
+  return requestJson<VisionEvidence>('/api/vision/analyze', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+}
+
+export async function analyzeUploadedPhoto(params: {
+  file: File;
+  ring_id: number;
+  block_id: string;
+  mm_per_pixel?: number | null;
+}): Promise<VisionEvidence> {
+  const form = new FormData();
+  form.append('file', params.file);
+  form.append('ring_id', String(params.ring_id));
+  form.append('block_id', params.block_id);
+  if (params.mm_per_pixel !== undefined && params.mm_per_pixel !== null && !Number.isNaN(params.mm_per_pixel)) {
+    form.append('mm_per_pixel', String(params.mm_per_pixel));
+  }
+  return requestJson<VisionEvidence>('/api/vision/analyze', {
+    method: 'POST',
+    body: form,
+  });
+}
+
+export async function fetchRuns(): Promise<{ runs: RunSummary[]; active_run_id: string | null }> {
+  const raw = await requestJson<{ runs: RunSummary[]; active_run_id?: string | null }>('/api/runs');
+  return {
+    runs: raw.runs ?? [],
+    active_run_id: raw.active_run_id ?? null,
+  };
+}
+
+export async function createRun(payload: {
+  dataset_id: string;
+  rules_version?: string;
+  photo_ids: string[];
+  fault_mode?: string;
+}): Promise<{ run_id: string; status: string; dataset_id: string; rules_version: string; fault_mode: string }> {
+  return requestJson('/api/runs', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function fetchRunDetail(runId: string): Promise<RunDetailResponse> {
+  return requestJson<RunDetailResponse>(`/api/runs/${encodeURIComponent(runId)}/detail`);
+}
+
+export async function confirmVision(
+  runId: string,
+  decisions: Array<{
+    photo_id: string;
+    action: 'confirm' | 'reject' | 'reopen';
+    defect_type?: string;
+    leakage_state?: number | null;
+    mm_per_pixel?: number | null;
+    width_mm?: number | null;
+    length_m?: number | null;
+    area_m2?: number | null;
+    diameter_mm?: number | null;
+    depth_mm?: number | null;
+    redline_code?: string | null;
+    note?: string;
+  }>
+): Promise<{ run_id: string; status: string; remaining_pending: number; vision_items: VisionEvidence[] }> {
+  return requestJson(`/api/runs/${encodeURIComponent(runId)}/confirm-vision`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ decisions }),
+  });
+}
+
+export async function cancelRun(runId: string): Promise<{ run_id: string; status: string; message: string }> {
+  return requestJson(`/api/runs/${encodeURIComponent(runId)}/cancel`, {
+    method: 'POST',
+  });
+}
+
+export async function fetchRunTrace(runId: string): Promise<TraceResponse> {
+  return requestJson<TraceResponse>(`/api/runs/${encodeURIComponent(runId)}/trace`);
+}
+
+export async function fetchRunDiff(runId: string): Promise<DiffResponse> {
+  return requestJson<DiffResponse>(`/api/runs/${encodeURIComponent(runId)}/diff`);
+}
+
+export async function compareRuns(runA: string, runB: string): Promise<CompareRunsResponse> {
+  return requestJson<CompareRunsResponse>(
+    `/api/runs/compare?run_a=${encodeURIComponent(runA)}&run_b=${encodeURIComponent(runB)}`
+  );
+}
+
+export function getArtifactDownloadUrl(runId: string, name: string): string {
+  return `/api/runs/${encodeURIComponent(runId)}/artifacts/${encodeURIComponent(name)}`;
+}
+
+export async function fetchProviders(): Promise<ProvidersResponse> {
+  return requestJson<ProvidersResponse>('/api/providers');
+}
+
+export async function saveProviders(payload: {
+  default_provider_id?: string;
+  provider_id: string;
+  base_url?: string;
+  model?: string;
+  api_key?: string;
+  revoke_key?: boolean;
+  role_overrides?: Record<string, RoleOverrideValue>;
+}): Promise<ProvidersResponse> {
+  return requestJson<ProvidersResponse>('/api/providers', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function probeProvider(payload: {
+  provider_id: string;
+  base_url?: string;
+  model?: string;
+  api_key?: string;
+}): Promise<ProbeResponse> {
+  return requestJson<ProbeResponse>('/api/providers/probe', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function getRunEventsUrl(runId: string): string {
+  return `/api/runs/${encodeURIComponent(runId)}/events`;
+}
+
+export function getRunReplayUrl(runId: string, speed: ReplaySpeed): string {
+  return `/api/runs/${encodeURIComponent(runId)}/replay?speed=${encodeURIComponent(speed)}`;
+}
+
+export function subscribeEventStream(
+  url: string,
+  handlers: {
+    onEvent: (ev: SseEventEnvelope) => void;
+    onDone?: () => void;
+    onError?: (err: string) => void;
+  }
+): () => void {
+  const es = new EventSource(url);
+  let closed = false;
+
+  const parseAndDispatch = (rawData: string) => {
+    if (!rawData) return;
+    try {
+      const parsed = JSON.parse(rawData) as SseEventEnvelope;
+      if (parsed && typeof parsed.type === 'string') {
+        handlers.onEvent(parsed);
+        if (
+          parsed.type === 'deliver.done' ||
+          parsed.type === 'run.failed' ||
+          parsed.type === 'run.cancelled' ||
+          parsed.type === 'replay.done'
+        ) {
+          closed = true;
+          es.close();
+          handlers.onDone?.();
+        }
+      }
+    } catch {
+      // ignore heartbeat frames
+    }
+  };
+
+  es.onmessage = (e) => {
+    parseAndDispatch(e.data);
+  };
+
+  const knownTypes = [
+    'run.started',
+    'vision.pending',
+    'vision.confirmed',
+    'vision.rejected',
+    'plan.created',
+    'code.generated',
+    'static.checked',
+    'exec.done',
+    'verify.result',
+    'route.rejected',
+    'report.ready',
+    'deliver.done',
+    'run.failed',
+    'run.cancelled',
+    'replay.done',
+  ];
+  for (const evType of knownTypes) {
+    es.addEventListener(evType, (e: Event) => {
+      const me = e as MessageEvent;
+      parseAndDispatch(me.data);
+    });
+  }
+
+  es.onerror = () => {
+    if (closed) return;
+    closed = true;
+    es.close();
+    handlers.onError?.('实时连接已结束或断开，可查看当前状态或切换离线回放');
+  };
+
+  return () => {
+    closed = true;
+    es.close();
+  };
+}

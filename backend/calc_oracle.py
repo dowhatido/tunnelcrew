@@ -379,13 +379,14 @@ def _derive_summary_metrics(
 
     cave_p = round(sum(conv_permille) / len(conv_permille), 3) if conv_permille else 8.5
     cave_mm = round(cave_p * outer_d_mm / 1000.0, 2)
-    dl = round((sum(leak_areas) / n_rings) * 100.0, 3)
-    dc = round((sum(crack_lengths) / n_rings) * 100.0, 3)
-    ds = round((sum(spall_areas) / n_rings) * 100.0, 3)
+    area_100m2 = max((n_rings * 23.37) / 100.0, 0.1)
+    dl = round(sum(leak_areas) / area_100m2, 3)
+    dc = round(sum(crack_lengths) / area_100m2, 3)
+    ds = round(sum(spall_areas) / area_100m2, 3)
     max_cw = max(crack_widths) if crack_widths else 0.35
     max_cl = max(crack_lengths) if crack_lengths else 0.8
     max_la = max(leak_areas) if leak_areas else 0.0
-    leak_pts_100m2 = round(len(leak_areas) / max((n_rings * 23.37) / 100.0, 0.1), 3)
+    leak_pts_100m2 = round(len(leak_areas) / area_100m2, 3)
     avg_ls = sum(leak_states) / len(leak_states) if leak_states else 0.0
     x34 = round(max(0.1, 1.1 - 0.2 * avg_ls), 3) if avg_ls > 0 else 0.0
     x33 = 0.5 if leak_areas else 0.0
