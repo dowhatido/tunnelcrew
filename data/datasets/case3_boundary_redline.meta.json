@@ -1,0 +1,10 @@
+{
+  "dataset_id": "case3_boundary_redline",
+  "name": "红线边界与异常守卫算例（24 环）",
+  "description": "专为国标边界与安全红线构造的 201~224 环测试台账：含 0 值与空值区分、裂缝 0.2mm 端点、4+0.5=4.5 进位、表 B.0.9 5 级开放上限、第 5.0.12 条嵌缝悬垂红线强制升 4 级、重度剥落 X5 与未知病害拦截。",
+  "source": "T/CECS 788-2020 第 5.0.4/5.0.12 条与附录 B 勘误（决策-02）",
+  "outer_diameter_mm": 6200.0,
+  "inner_diameter_mm": 5500.0,
+  "ring_width_mm": 1200.0,
+  "joint_type": "staggered"
+}

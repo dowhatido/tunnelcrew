@@ -1,0 +1,15 @@
+{
+  "dataset_id": "case1_cecs81",
+  "name": "国标 81 环官方基准（T/CECS 788 表 2）",
+  "description": "《T/CECS 788-2020》条文说明表 2 完整 100~180 环逐环实测台账，用于验算单病害实例累加、round_half_up（112/116 环 4.5→5）与 5.0.9 三段对策区段精确合并。",
+  "source": "T/CECS 788-2020 条文说明表 2（印 p.63-67）",
+  "outer_diameter_mm": 6200.0,
+  "inner_diameter_mm": 5500.0,
+  "ring_width_mm": 1200.0,
+  "joint_type": "staggered",
+  "expected_sections": [
+    [100, 109, 3],
+    [110, 160, 5],
+    [161, 180, 3]
+  ]
+}
