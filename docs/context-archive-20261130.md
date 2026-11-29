@@ -119,3 +119,4 @@
 - 原始 100 张 TACK TTD 素材：`/Users/qingchen/Downloads/隧检/隧道病害素材/`
 - 队友旧版代码（只读参考）：`/Users/qingchen/Downloads/隧检/tunnel_agent/`
 - 本地环境事实：macOS、Python `3.14.4`、Node `v26.0.0`、npm `11.12.1`、`.venv/` 已就绪（含 `fastapi / uvicorn / pydantic / httpx / python-multipart / pytest` 并继承系统 `cv2 / PIL / numpy / openpyxl`）。
+- 本地模型凭据位置：`/Users/qingchen/Downloads/隧检/tunnelcrew/.env`（权限 `0600`，已被 `.gitignore` 严格排除，内含变量 `DEEPSEEK_API_KEY`、`DEEPSEEK_BASE_URL`、`DEEPSEEK_MODEL`，供后端 `backend/providers.py` 启动时自动读取，绝不可外泄或透传给沙箱子进程）。

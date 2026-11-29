@@ -42,6 +42,7 @@
    - 编写并运行 `tests/test_stage1_truth.py`（断言 `E-001` 规则篡改拦截、81/81 环与 `100~109(3级) / 110~160(5级) / 161~180(3级)` 精确复现、582 环 `TSI=3.97` 与云-Copula 复现、极危 `X5` 剥落判高危）。
 2. **阶段 2（Harness 内核、视觉与 FastAPI）**：
    - 依次实现 `backend/{storage,providers,dataset_loader,vision,ast_sandbox,verifier,trace,agents,orchestrator,app}.py`（严格对照 `docs/PRD.md` 13 个 REST/SSE 端点与 5 类故障注入演练包）；
+   - **重要凭据位置**：用户已在项目根目录 `/Users/qingchen/Downloads/隧检/tunnelcrew/.env`（权限 `0600`，已 gitignore）配置了 `DEEPSEEK_API_KEY`、`DEEPSEEK_BASE_URL`、`DEEPSEEK_MODEL`；`backend/providers.py` 启动时必须自动读取项目根目录 `.env`（优先级：`系统环境变量 > 项目根目录 .env > data/.provider_secrets.json`），对外一律脱敏且沙箱子进程彻底剥离这些变量；
    - 首次启动空库自动预置 2 条真实跑通的 81 环归档（1 条正常全通 + 1 条 `E-401` 第 1 轮拦截 112/116 环 → 第 2 轮代码 Diff 修复）；
    - 编写并跑绿 `tests/test_stage2_harness.py`。
 3. **阶段 3（全中文前端工作台 + 1 屏封面页）**：

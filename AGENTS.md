@@ -47,6 +47,7 @@
 
 1. **凭据与接口安全**：
    - 严禁在代码、配置文件、测试文件、日志、SQLite 或前端响应中硬编码、打印或明文回传任何 API Key。
+   - **本地 `.env` 自动加载约定**：项目根目录 `/Users/qingchen/Downloads/隧检/tunnelcrew/.env`（权限 `0600`，已被 `.gitignore` 严格忽略）已由用户存放 `DEEPSEEK_API_KEY`、`DEEPSEEK_BASE_URL`、`DEEPSEEK_MODEL`；`backend/providers.py` 启动时必须自动读取该 `.env` 文件（优先级：`系统环境变量 > 项目根目录 .env > data/.provider_secrets.json`），且子进程沙箱仍必须彻底剥离这些环境变量，禁止向沙箱透传。
    - `/api/providers` 等配置与探活接口必须强校验本机回环 `Host` 与 `Origin`（防 CSRF 窃取 Key）；当用户修改某供应商的 `base_url` 时，强制清空旧 Key 并要求重新输入，禁止将旧 Key 发往新地址。
 2. **确定性状态机与独立验算**：
    - 编排层采用纯 Python 确定性状态机，所有状态跃迁单点收口并持久化至 SQLite WAL（`runs / events / llm_calls / code_revisions / artifacts` 五表），禁止覆盖历史 `run_id`。

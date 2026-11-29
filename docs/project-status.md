@@ -15,7 +15,8 @@
 
 ## 阻塞与环境注意点
 
-1. **端口 8000 占用提醒**：旧版队友参考项目 `tunnel_agent/web.py` 之前曾在本机 `127.0.0.1:8000` 启动；新对话启动 `tunnelcrew` 后端前请先检查并释放 8000 端口（或确认旧进程已停止）。
+1. **本地模型凭据已就绪（根目录 `.env`）**：用户已将 DeepSeek 凭据与配置写入项目根目录 `/Users/qingchen/Downloads/隧检/tunnelcrew/.env`（权限 `0600`，已被 `.gitignore` 忽略，包含变量 `DEEPSEEK_API_KEY`、`DEEPSEEK_BASE_URL`、`DEEPSEEK_MODEL`）；阶段 2 实现 `backend/providers.py` 时请自动解析加载该 `.env` 文件，切勿读取打印或提交明文。
+2. **端口 8000 占用提醒**：旧版队友参考项目 `tunnel_agent/web.py` 之前曾在本机 `127.0.0.1:8000` 启动；新对话启动 `tunnelcrew` 后端前请先检查并释放 8000 端口（或确认旧进程已停止）。
 2. **外部浏览器红线**：本机前端验收必须仅使用 `/Applications/ego lite.app`（`ego-browser` CLI），严禁启动 Chrome / Safari / Playwright / Puppeteer。
 3. **严禁批量/递归删除**：不得执行 `rm -rf` / `rm -r` / 通配符删除；绝不修改父目录下 `tunnel_agent/`、`需要实现的目标/` 与 `隧道病害素材/`。
 
