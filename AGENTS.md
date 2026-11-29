@@ -1,0 +1,96 @@
+# TunnelCrew 项目工程治理与 Agent 协作约束（AGENTS.md）
+
+> 本文档为 `/Users/qingchen/Downloads/隧检/tunnelcrew/` 唯一工程治理宪法，适用于所有参与本项目的 Coding Agent 与人类协作者。任何架构、接口、规则或验收口径变动后，必须同步更新本文档与 `docs/PRD.md`，并主动提醒项目负责人。
+
+---
+
+## 1. 项目定位与目录边界红线
+
+- **项目目标**：构建工程级、全中文、多智能体盾构隧道健康诊断与三维数字孪生工作台 **TunnelCrew**，交付可复现、可验算、可溯源的工程健康评估体系。
+- **唯一工作目录**：`/Users/qingchen/Downloads/隧检/tunnelcrew/`。
+- **只读保护红线（严禁修改、移动或删除）**：
+  - `/Users/qingchen/Downloads/隧检/tunnel_agent/`（队友旧版代码，仅作只读参考）
+  - `/Users/qingchen/Downloads/隧检/需要实现的目标20261024.rar` 与 `/Users/qingchen/Downloads/隧检/需要实现的目标/`（原始规范与论文）
+  - `/Users/qingchen/Downloads/隧检/隧道病害素材/`（原始 100 张 TACK TTD 素材与 mask）
+  - `/Users/qingchen/Downloads/隧检/03-PRD-TunnelCrew(1).docx` 与 `/Users/qingchen/Downloads/隧检/NC-Civil-marked by Zhao.pdf`
+- **约定工程目录结构**：
+  - `docs/PRD.md`：工程级产品需求说明书（唯一需求事实源）
+  - `DESIGN.md`：视觉与交互设计宪法（`design-forge` + `design-pipeline` 双校验通过）
+  - `MOTION.md`：动效契约与降级规范（`design-pipeline` 校验通过）
+  - `AGENTS.md`：本工程治理规范
+  - `backend/`：纯 Python 确定性状态机 Harness、FastAPI 服务、SSE 事件流、多供应商路由、`tunnel_sdk`、`calc_oracle.py`、AST/沙箱执行器、OpenCV 视觉测量模块、版本化规范库 `rules/`
+  - `web/`：React 18 + TypeScript + Vite + Tailwind CSS + Lucide + Three.js 单页工作台，构建产物由 FastAPI 静态托管
+  - `data/`：`demo_photos/`（精选干净演示照片与元数据）、`datasets/`（内置黄金算例）、`runs.db`（单文件 SQLite WAL 审计与回放库）
+  - `tests/`：单元、集成、5 类故障注入、3 次连跑一致性与离线视觉真值评测（`tests/eval_gt_masks/`）
+
+---
+
+## 2. 领域数学与国标规范红线（零容忍）
+
+任何算法实现（包括 `tunnel_sdk`、`calc_oracle.py` 与动态生成的 `calc_agent.py`）必须严格遵守以下经过逐页核验的工程公式与勘误：
+
+1. **`T/CECS 788-2020` 官方 81 环黄金基准（条文说明表 2，第 `100~180` 环）**：
+   - 必须按单病害实例逐条累加 `wi`，绝不得按同类病害先合并再扣分。
+   - 环健康度分级与综合分取整**必须使用数学四舍五入（Round Half Up，如 `Decimal.quantize(..., ROUND_HALF_UP)`）**，**严禁使用 Python 内置银行家舍入 `round()`**（Python `round(4.5) == 4` 会直接导致第 `112`、`116` 环错判；正确结果必须为 `4 + 0.5 = 4.5 -> 5`）。
+   - 官方 81 环对策区段合并结果必须精确复现：**5 级对策区段 `110~160 环`**、**3 级区段 `100~109 环` 与 `161~180 环`**。
+2. **规范与论文勘误强制内置**：
+   - `T/CECS 788-2020` 表 B.0.9 印刷勘误：5 级条件修正为 `ec >= 7`、`ep >= 6`（不得沿用原文误印上限 `<8` 导致极值落空）。
+   - 渗漏水滴速分级（表 4.3.1）：线漏阈值为 **`> 300 滴/min`**（非 OCR 误读的 `30`）。
+   - `TSI`（Li et al., *TUST* 2017）收敛输入单位统一换算为 **`‰D`**（上海地铁标准内径 `D = 6200 mm`，20.31 mm 对应 `3.276 ‰D`，582 环案例真实 `TSI = 3.97`，不得直接带入 `mm` 得错误值 `2.43`）。
+   - 云-Copula（赵帅博士论文第 4 章）：必须完整纳入 `X5`（剥落面积）且保留超限极值不得丢弃；正态云熵值 `En = 0.0333`（修正论文表 4.8/4.10 的 10 倍笔误 `0.333`）。
+   - `T/CECS 788-2020` 第 `5.0.12` 条六类结构安全红线命中任意一条时，**强制判定为 4 级（不可通过综合加权降级）**。
+   - **评价体系范围锁定**：严格采用上述三大 5 级兼容评价体系（`T/CECS 788-2020`、`TSI`、`云-Copula-证据理论`），按 `docs/PRD.md` 明确不做 4 级模糊综合评价。
+
+---
+
+## 3. 多智能体 Harness、安全与防作弊铁律
+
+1. **凭据与接口安全**：
+   - 严禁在代码、配置文件、测试文件、日志、SQLite 或前端响应中硬编码、打印或明文回传任何 API Key。
+   - `/api/providers` 等配置与探活接口必须强校验本机回环 `Host` 与 `Origin`（防 CSRF 窃取 Key）；当用户修改某供应商的 `base_url` 时，强制清空旧 Key 并要求重新输入，禁止将旧 Key 发往新地址。
+2. **确定性状态机与独立验算**：
+   - 编排层采用纯 Python 确定性状态机，所有状态跃迁单点收口并持久化至 SQLite WAL（`runs / events / llm_calls / code_revisions / artifacts` 五表），禁止覆盖历史 `run_id`。
+   - Coder 生成的 `calc_agent.py` 必须包含 `# @rule[条款ID]` 锚点，执行前必过 AST 静态安全门禁，在 `20s` 超时、`512MB` 内存上限、净化环境变量的独立子进程沙箱中运行，随后经独立确定性 `calc_oracle.py` 执行 3 层对拍校验。
+   - 超过 3 轮仍未收敛必须显式进入 `FAILED` 终态并生成失败诊断报告，严禁静默降级或捏造通过结论。
+3. **视觉识别防作弊与人机协同（HITL）**：
+   - **严禁作弊**：推理管道（Vision Agent + OpenCV）**绝对禁止**读取、探测或索引 `*_mask.png` 或 `tests/eval_gt_masks/` 目录中的任何真值标注文件；`eval_gt_masks/` 仅限离线准确度评测脚本只读使用。
+   - 只要视觉结果满足以下任一条件：`confidence < 0.75`、缺少物理标定比例尺 `mm_per_pixel`、或命中 `T/CECS 788` 第 `5.0.12` 条红线，系统必须挂起进入 `AWAITING_VISION_CONFIRM`，等待人工确认/修正/驳回，严禁伪造毫米数值。
+
+---
+
+## 4. 前端视觉、可见文案与交付门禁
+
+1. **严格遵循设计宪法**：前端实现必须 100% 对齐 `DESIGN.md`、`MOTION.md` 与 `docs/PRD.md`。
+2. **可见文案净洁度（零容忍黑名单）**：
+   - 页面仅展示用户操作与工程理解所需信息，全程使用规范简体中文与全角中文标点。
+   - **严禁**在可见界面出现：`Mock`、`原型`、`占位`、`API`、`接口`、`字段`、`待核验`、`开发中`、`TODO`、`output/`、`generated_code/`、Python 异常类名、英文混杂提示、emoji 表情符号以及 em-dash（`—`）。
+3. **视觉与交互硬规范**：
+   - 图标全站锁定唯一来源：**Lucide**（24 网格、`stroke-width: 2`、圆头），零手绘杂源图标、零 emoji。
+   - 全站锁定唯一主强调色（精密工程钢蓝 `#1D5A96`）与去饱和国标五级状态色（≤ 5 种），拒绝暗黑霓虹、AI 紫光渐变与渐变文字。
+   - 所有数值与表格列强制 `font-variant-numeric: tabular-nums`；CSS 全局必须包含 `[hidden] { display: none !important; }`。
+   - 每次交付前必须实测**五态**（默认空态 / 运行展开态 / 视觉确认态 / 交付溯源态 / 错误与离线回放态），修改静态资源后必须更新构建版本号，并按“实际渲染像素与计算样式”验证每个可点击控件确有真实响应。
+
+---
+
+## 5. 浏览器验证与文件操作安全规则
+
+- **外部浏览器唯一指定**：所有前端真实页面打开、交互验证与截图复核统一使用本机 **`ego lite`**（`/Applications/ego lite.app` 或 `ego-browser` CLI），**严禁**启动、连接或操控 Chrome、Safari、Firefox、Edge、Playwright、Puppeteer、Selenium 或裸 `open <url>`。
+- **文件删除安全红线**：**严禁**执行 `rm -rf`、`rm -r`、`rm -R`、`rm *` 或任何通配符/批量/递归删除命令；确需删除时，每次仅允许按完整绝对路径删除单个文件（`rm "/abs/path/file"`）或单个空目录（`rmdir "/abs/path/empty_dir"`）；若需批量清理，立即停止并请用户手动处理。
+
+---
+
+## 6. Vibe Coding Governance 治理入口与文档同步清单
+
+本项目所有开发、修复、需求变更与验收任务必须遵循 `$vibe-coding-governance` 阶段与风险分级（L0-L3）工作流，先读取项目现场事实源再动手：
+
+- **当前协作状态**：`docs/project-status.md`
+- **产品与规格事实源**：`docs/PRD.md`（入口索引 `docs/prd/product-prd.md`）、`docs/specs/index.md`、`DESIGN.md`、`MOTION.md`
+- **变更合同索引**：`docs/changes/index.md`（当前活跃 L2 Change：`docs/changes/CHG-20261130-tunnelcrew-v1-build/`）
+- **本对话核验知识与 81 环台账存档**：`docs/context-archive-20261130.md`
+- **跨对话交接入口**：`docs/HANDOFF.md`
+
+每次完成阶段性开发或重要变更时，必须核对并向用户报告：
+1. 是否已同步更新 `AGENTS.md`、`docs/project-status.md`、`docs/PRD.md` 与活跃 Change 合同；
+2. 后端自动化测试结果（规则校验、81 环/582 环黄金基准、5 类故障注入、3 次连跑一致性）；
+3. 前端是否完成**可见文案逐项审查**与 **`ego lite` 真实页面五态验证**（附控制台 0 报错与版本号确认）；
+4. `$vibe-coding-governance` 合规门禁检查结果（`check_compliance.py` / `governance.py change check`）。

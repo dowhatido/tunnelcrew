@@ -1,0 +1,37 @@
+{
+  "schema": "design-pipeline.workflow-state.v1",
+  "deliverable": "ui",
+  "tier": "standard",
+  "mode": "brief",
+  "director": null,
+  "assistedBy": null,
+  "decisions": {},
+  "gates": {},
+  "rules": [],
+  "createdAt": "2026-11-29T16:13:11.516Z",
+  "delegation": {
+    "intake": {
+      "to": "owner",
+      "set": "default"
+    },
+    "concept": {
+      "to": "owner",
+      "set": "default"
+    },
+    "deliver": {
+      "to": "agent",
+      "set": "default"
+    },
+    "review": {
+      "to": "owner",
+      "locked": true,
+      "set": "default"
+    },
+    "creative-intent": {
+      "to": "owner",
+      "locked": true,
+      "set": "default"
+    }
+  },
+  "updatedAt": "2026-11-29T16:13:11.521Z"
+}

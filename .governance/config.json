@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "schema": "governance-project.v1",
+  "evidence_dir": ".governance/evidence",
+  "rules": [".governance/rules"],
+  "require_fresh_evidence": true,
+  "profiles": {},
+  "release": {
+    "required_facts": ["source_commit", "build", "target_environment", "user_observation", "rollback"],
+    "unknown_outcome_action": "query_before_retry"
+  }
+}

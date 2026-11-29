@@ -1,0 +1,352 @@
+{
+  "version": "cecs788_v1.0",
+  "title": "城市轨道交通盾构隧道结构病害检测技术规程（T/CECS 788-2020）及三方法交叉诊断规则库",
+  "source": "T/CECS 788-2020; Li et al. TUST 2017; 赵帅同济博士论文第4章",
+  "geometry_defaults": {
+    "outer_diameter_mm": 6200.0,
+    "inner_diameter_mm": 5500.0,
+    "ring_width_mm": 1200.0,
+    "joint_type": "staggered",
+    "merge_max_distance_diameters": 1.0,
+    "extend_rings": 2,
+    "unit": "mm",
+    "source": "T/CECS 788-2020 第 5.0.9 条与上海地铁典型盾构断面",
+    "page": "印 p.22 / 印 p.63"
+  },
+  "clauses": {
+    "T/CECS788-B.0.1": {
+      "title": "表 B.0.1 管片裂缝分级标准",
+      "source": "T/CECS 788-2020 附录 B 表 B.0.1",
+      "page": "印 p.31",
+      "excerpt": "裂缝宽度 b(mm)：1级 [0,0.2)，2级 [0.2,0.5)，3级 [0.5,1.0)，4级 [1.0,2.0)，5级 ≥2.0；多参数按 5.0.3 就高原则。"
+    },
+    "T/CECS788-B.0.2": {
+      "title": "表 B.0.2 与 4.3.1 渗漏水分级标准",
+      "source": "T/CECS 788-2020 表 B.0.2 & 表 4.3.1",
+      "page": "印 p.7, 31",
+      "excerpt": "1级无渗漏；2级轻微渗漏使道床恶化/钢轨腐蚀；3级湿渍或渗水致局部道床积水；4级隧底涌流/拱部滴漏/渗泥砂；5级水(砂)突涌淹轨或拱部线漏(>300滴/min)传至接触网。"
+    },
+    "T/CECS788-B.0.3": {
+      "title": "表 B.0.3 混凝土剥落剥离与压溃分级标准",
+      "source": "T/CECS 788-2020 表 B.0.3",
+      "page": "印 p.32",
+      "excerpt": "剥落直径(mm)：2级<50，3级[50,75)，4级[75,150]，5级>150；剥落深度(mm)：3级<30，4级[30,50]，5级>50；压溃面积(m²)：3级<1，4级[1,3]，5级>3。"
+    },
+    "T/CECS788-B.0.8": {
+      "title": "表 B.0.8 管片横向收敛分级标准",
+      "source": "T/CECS 788-2020 表 B.0.8 及续表",
+      "page": "印 p.34-35",
+      "excerpt": "按横向直径变化率 ‰D 分级：错缝拼装 0~4 / 4~6 / 6~9 / 9~12 / ≥12；通缝拼装 0~5 / 5~8 / 8~12 / 12~16 / ≥16。"
+    },
+    "T/CECS788-B.0.9": {
+      "title": "表 B.0.9 管片接缝张开与错台分级标准（含勘误修正）",
+      "source": "T/CECS 788-2020 表 B.0.9（决策-02 勘误修正 5 级开放上限）",
+      "page": "印 p.35",
+      "excerpt": "环缝张开 ec(mm)：0~3/3~4/4~5/5~7/≥7；纵缝张开 ep(mm)：0~2/2~3/3~4/4~6/≥6；错台 f(mm)：0~4/4~8/8~10/10~12/≥12。"
+    },
+    "T/CECS788-5.0.4": {
+      "title": "第 5.0.4 条 单环健康度 THIR 计算式",
+      "source": "T/CECS 788-2020 第 5.0.4 条及表 5.0.4",
+      "page": "印 p.21",
+      "excerpt": "THIR = tmax + Σwi，单病害实例逐条累加附加值 wi（1~4级为 0/0.1/0.3/0.5），采用数学四舍五入（4.5→5）；任一 5 级病害或超 5 强制判 5 级。"
+    },
+    "T/CECS788-5.0.9": {
+      "title": "第 5.0.9 条 对策区段合并划分规则",
+      "source": "T/CECS 788-2020 第 5.0.9 条及条文说明表 2",
+      "page": "印 p.22, 63-67",
+      "excerpt": "按高危等级优先划分，同级高危段间距不大于 1 倍洞径时合并，并向两端延伸 1~2 环形成连续结构对策区段。"
+    },
+    "T/CECS788-5.0.10": {
+      "title": "表 5.0.10 盾构隧道结构保养维护措施",
+      "source": "T/CECS 788-2020 表 5.0.10",
+      "page": "印 p.23",
+      "excerpt": "按对策区段健康度 1~5 级对应正常保养、下次重点关注、按需特殊监测、尽快综合维修及立即大修或更新改造。"
+    },
+    "T/CECS788-5.0.11": {
+      "title": "表 5.0.11 盾构隧道结构运营管理措施",
+      "source": "T/CECS 788-2020 表 5.0.11",
+      "page": "印 p.23",
+      "excerpt": "1~3 级正常行车；4 级即将影响行车安全，综合评估后限载减速；5 级可能危及行车安全，立即限载减速必要时停运。"
+    },
+    "T/CECS788-5.0.12": {
+      "title": "第 5.0.12 条 六类强制 4 级安全红线",
+      "source": "T/CECS 788-2020 第 5.0.12 条",
+      "page": "印 p.24",
+      "excerpt": "管片顶部混凝土大块剥离掉块、拱部线漏、纵环缝嵌缝料悬垂超过 20cm、疏散平台或联络通道严重失稳等六类危及行车安全情形，强制判定 ≥4 级且不可降级。"
+    },
+    "TSI-2017-Eq21": {
+      "title": "隧道服役性能指标 TSI（式 21 及 40 组 PLS 回归）",
+      "source": "Li et al. (2017) TUST 67:98-106 Eq.(21)",
+      "page": "pp.104-105",
+      "excerpt": "TSI = 5.23 - 0.16√Save - 0.01·Sdiff,ave - 0.09·Cave(‰D) - 0.08·dl - 0.05·dc - 0.50·ds；评分 5 优至 1 危，Cave 必须按外径 6200mm 换算为 ‰D。"
+    },
+    "ZHAO-2021-Ch4": {
+      "title": "云-Copula-证据理论多源融合评价",
+      "source": "赵帅同济大学博士论文第 4 章 式(4.26)-(4.27)",
+      "page": "Ch.4 pp.1-26",
+      "excerpt": "11 项三级指标经正态云模型（修正 En=0.0333 与最差级尾端截断）→ 二维 Gaussian Copula（补齐 X5 剥落）→ 表 4.5 等级累加 → Dempster 证据合成定级。"
+    }
+  },
+  "defect_tables": {
+    "crack_width": {
+      "rule_id": "T/CECS788-B.0.1",
+      "unit": "mm",
+      "source": "T/CECS 788-2020 表 B.0.1",
+      "page": "印 p.31",
+      "intervals": [
+        {"grade": 1, "min": 0.0, "max": 0.2, "min_inc": true, "max_inc": false},
+        {"grade": 2, "min": 0.2, "max": 0.5, "min_inc": true, "max_inc": false},
+        {"grade": 3, "min": 0.5, "max": 1.0, "min_inc": true, "max_inc": false},
+        {"grade": 4, "min": 1.0, "max": 2.0, "min_inc": true, "max_inc": false},
+        {"grade": 5, "min": 2.0, "max": null, "min_inc": true, "max_inc": false}
+      ]
+    },
+    "spalling_diameter": {
+      "rule_id": "T/CECS788-B.0.3",
+      "unit": "mm",
+      "source": "T/CECS 788-2020 表 B.0.3",
+      "page": "印 p.32",
+      "intervals": [
+        {"grade": 1, "min": 0.0, "max": 0.0001, "min_inc": true, "max_inc": false},
+        {"grade": 2, "min": 0.0001, "max": 50.0, "min_inc": true, "max_inc": false},
+        {"grade": 3, "min": 50.0, "max": 75.0, "min_inc": true, "max_inc": false},
+        {"grade": 4, "min": 75.0, "max": 150.0, "min_inc": true, "max_inc": true},
+        {"grade": 5, "min": 150.0, "max": null, "min_inc": false, "max_inc": false}
+      ]
+    },
+    "spalling_depth": {
+      "rule_id": "T/CECS788-B.0.3",
+      "unit": "mm",
+      "source": "T/CECS 788-2020 表 B.0.3",
+      "page": "印 p.32",
+      "intervals": [
+        {"grade": 1, "min": 0.0, "max": 0.0001, "min_inc": true, "max_inc": false},
+        {"grade": 3, "min": 0.0001, "max": 30.0, "min_inc": true, "max_inc": false},
+        {"grade": 4, "min": 30.0, "max": 50.0, "min_inc": true, "max_inc": true},
+        {"grade": 5, "min": 50.0, "max": null, "min_inc": false, "max_inc": false}
+      ]
+    },
+    "spalling_area": {
+      "rule_id": "T/CECS788-B.0.3",
+      "unit": "m2",
+      "source": "T/CECS 788-2020 表 B.0.3",
+      "page": "印 p.32",
+      "intervals": [
+        {"grade": 1, "min": 0.0, "max": 0.0001, "min_inc": true, "max_inc": false},
+        {"grade": 3, "min": 0.0001, "max": 1.0, "min_inc": true, "max_inc": false},
+        {"grade": 4, "min": 1.0, "max": 3.0, "min_inc": true, "max_inc": true},
+        {"grade": 5, "min": 3.0, "max": null, "min_inc": false, "max_inc": false}
+      ]
+    },
+    "convergence_staggered": {
+      "rule_id": "T/CECS788-B.0.8",
+      "unit": "permille_D",
+      "source": "T/CECS 788-2020 表 B.0.8（错缝）",
+      "page": "印 p.34-35",
+      "intervals": [
+        {"grade": 1, "min": 0.0, "max": 4.0, "min_inc": true, "max_inc": false},
+        {"grade": 2, "min": 4.0, "max": 6.0, "min_inc": true, "max_inc": false},
+        {"grade": 3, "min": 6.0, "max": 9.0, "min_inc": true, "max_inc": false},
+        {"grade": 4, "min": 9.0, "max": 12.0, "min_inc": true, "max_inc": false},
+        {"grade": 5, "min": 12.0, "max": null, "min_inc": true, "max_inc": false}
+      ]
+    },
+    "convergence_straight": {
+      "rule_id": "T/CECS788-B.0.8",
+      "unit": "permille_D",
+      "source": "T/CECS 788-2020 表 B.0.8（通缝）",
+      "page": "印 p.34",
+      "intervals": [
+        {"grade": 1, "min": 0.0, "max": 5.0, "min_inc": true, "max_inc": false},
+        {"grade": 2, "min": 5.0, "max": 8.0, "min_inc": true, "max_inc": false},
+        {"grade": 3, "min": 8.0, "max": 12.0, "min_inc": true, "max_inc": false},
+        {"grade": 4, "min": 12.0, "max": 16.0, "min_inc": true, "max_inc": false},
+        {"grade": 5, "min": 16.0, "max": null, "min_inc": true, "max_inc": false}
+      ]
+    },
+    "ring_opening_ec": {
+      "rule_id": "T/CECS788-B.0.9",
+      "unit": "mm",
+      "source": "T/CECS 788-2020 表 B.0.9（环缝张开，5 级开放上限 ≥7）",
+      "page": "印 p.35",
+      "intervals": [
+        {"grade": 1, "min": 0.0, "max": 3.0, "min_inc": true, "max_inc": false},
+        {"grade": 2, "min": 3.0, "max": 4.0, "min_inc": true, "max_inc": false},
+        {"grade": 3, "min": 4.0, "max": 5.0, "min_inc": true, "max_inc": false},
+        {"grade": 4, "min": 5.0, "max": 7.0, "min_inc": true, "max_inc": false},
+        {"grade": 5, "min": 7.0, "max": null, "min_inc": true, "max_inc": false}
+      ]
+    },
+    "longitudinal_opening_ep": {
+      "rule_id": "T/CECS788-B.0.9",
+      "unit": "mm",
+      "source": "T/CECS 788-2020 表 B.0.9（纵缝张开，5 级开放上限 ≥6）",
+      "page": "印 p.35",
+      "intervals": [
+        {"grade": 1, "min": 0.0, "max": 2.0, "min_inc": true, "max_inc": false},
+        {"grade": 2, "min": 2.0, "max": 3.0, "min_inc": true, "max_inc": false},
+        {"grade": 3, "min": 3.0, "max": 4.0, "min_inc": true, "max_inc": false},
+        {"grade": 4, "min": 4.0, "max": 6.0, "min_inc": true, "max_inc": false},
+        {"grade": 5, "min": 6.0, "max": null, "min_inc": true, "max_inc": false}
+      ]
+    },
+    "dislocation_f": {
+      "rule_id": "T/CECS788-B.0.9",
+      "unit": "mm",
+      "source": "T/CECS 788-2020 表 B.0.9（接缝错台）",
+      "page": "印 p.35",
+      "intervals": [
+        {"grade": 1, "min": 0.0, "max": 4.0, "min_inc": true, "max_inc": false},
+        {"grade": 2, "min": 4.0, "max": 8.0, "min_inc": true, "max_inc": false},
+        {"grade": 3, "min": 8.0, "max": 10.0, "min_inc": true, "max_inc": false},
+        {"grade": 4, "min": 10.0, "max": 12.0, "min_inc": true, "max_inc": false},
+        {"grade": 5, "min": 12.0, "max": null, "min_inc": true, "max_inc": false}
+      ]
+    }
+  },
+  "thir": {
+    "rule_id": "T/CECS788-5.0.4",
+    "source": "T/CECS 788-2020 表 5.0.4",
+    "page": "印 p.21",
+    "wi": {"1": 0.0, "2": 0.1, "3": 0.3, "4": 0.5, "5": null},
+    "rounding": "round_half_up",
+    "any_grade_5_forces_5": true
+  },
+  "measures": {
+    "single_508": {
+      "source": "T/CECS 788-2020 表 5.0.8",
+      "page": "印 p.22",
+      "rows": {
+        "1": {"action": "正常保养", "timing": "日常维护"},
+        "2": {"action": "正常保养，在下次检查中重点关注", "timing": "下次检查"},
+        "3": {"action": "巡查关注发展情况，按需开展监测", "timing": "按需要实施"},
+        "4": {"action": "综合维修，开展特殊监测", "timing": "尽快实施"},
+        "5": {"action": "立即实施专项治理与紧急加固", "timing": "立即实施"}
+      }
+    },
+    "maintenance_510": {
+      "source": "T/CECS 788-2020 表 5.0.10",
+      "page": "印 p.23",
+      "rows": {
+        "1": {"action": "正常保养", "timing": "常规周期"},
+        "2": {"action": "正常保养，在下次检查中重点关注", "timing": "下次检查"},
+        "3": {"action": "按需要实施特殊监测，依据监测结果确定是否采取综合维修措施", "timing": "按需要实施"},
+        "4": {"action": "综合维修，特殊监测", "timing": "尽快实施"},
+        "5": {"action": "大修或更新改造，特殊监测", "timing": "立即实施"}
+      }
+    },
+    "operation_511": {
+      "source": "T/CECS 788-2020 表 5.0.11",
+      "page": "印 p.23",
+      "rows": {
+        "1": "正常行车",
+        "2": "正常行车",
+        "3": "正常行车",
+        "4": "即将影响行车安全，综合评估后限制列车荷载、减速慢行等限制使用措施",
+        "5": "可能危及行车安全，立即限制列车荷载、减速慢行等限制使用措施，必要时采取停止行车措施"
+      }
+    }
+  },
+  "redlines_5012": {
+    "source": "T/CECS 788-2020 第 5.0.12 条",
+    "page": "印 p.24",
+    "min_enforced_grade": 4,
+    "items": {
+      "RL-1": "拱部管片混凝土大块剥离、掉块或严重露筋危及行车限界",
+      "RL-2": "拱部出现连续线漏（>300 滴/min）或渗漏传至接触网危及供电安全",
+      "RL-3": "纵环缝嵌缝止水材料脱出悬垂长度超过 20cm 侵入限界",
+      "RL-4": "隧底道床涌水涌砂或隆起导致轨道几何形位突变",
+      "RL-5": "连接螺栓大面积断裂脱落或手孔压溃导致结构传力失效",
+      "RL-6": "联络通道、疏散平台或旁通道接口出现明显失稳开裂"
+    }
+  },
+  "tsi": {
+    "source": "Li et al. (2017) TUST 67:98-106 Eq.(21)",
+    "page": "pp.104-105",
+    "unit_convergence": "permille_D",
+    "intercept": 5.23,
+    "coef": {
+      "sqrt_save": -0.16,
+      "sdiff_ave": -0.01,
+      "cave": -0.09,
+      "dl": -0.08,
+      "dc": -0.05,
+      "ds": -0.50
+    },
+    "paper_table3": [
+      [1, 3.3, 10.4, 26.4, 3.9, 0.35, 0.00, 0.00],
+      [2, 3.7, 10.4, 4.2, 7.8, 5.55, 0.00, 0.00],
+      [3, 4.9, 2.4, 4.9, 2.8, 0.00, 0.00, 0.00],
+      [4, 4.3, 5.3, 8.4, 3.8, 4.60, 0.00, 0.00],
+      [5, 2.6, 88.6, 21.6, 8.5, 0.70, 0.00, 0.00],
+      [6, 3.1, 43.6, 12.9, 6.8, 1.95, 0.44, 0.05],
+      [7, 3.3, 25.5, 12.9, 9.2, 1.05, 1.03, 0.15],
+      [8, 4.1, 10.8, 17.3, 5.6, 0.00, 0.00, 0.00],
+      [9, 2.5, 125.3, 17.4, 9.4, 0.20, 4.19, 0.05],
+      [10, 3.3, 27.3, 8.0, 8.0, 0.35, 0.44, 0.05],
+      [11, 4.3, 25.0, 2.5, 3.5, 0.90, 0.00, 0.00],
+      [12, 4.1, 6.9, 19.6, 4.5, 0.00, 0.00, 0.05],
+      [13, 3.7, 6.6, 23.3, 5.1, 5.80, 0.00, 0.00],
+      [14, 3.9, 15.1, 27.2, 7.3, 0.00, 2.33, 0.00],
+      [15, 4.0, 32.4, 3.3, 7.9, 2.05, 0.36, 0.05],
+      [16, 3.3, 16.0, 23.3, 4.1, 5.75, 0.00, 0.00],
+      [17, 4.8, 5.3, 9.0, 4.4, 0.00, 0.00, 0.05],
+      [18, 4.7, 3.6, 1.2, 3.1, 0.00, 0.00, 0.00],
+      [19, 4.2, 31.5, 3.7, 4.1, 1.35, 0.00, 0.00],
+      [20, 2.7, 69.3, 10.7, 5.7, 0.25, 1.14, 0.05],
+      [21, 4.7, 3.2, 17.5, 5.0, 0.95, 0.00, 0.00],
+      [22, 3.7, 38.1, 8.3, 6.5, 0.25, 0.33, 0.00],
+      [23, 3.7, 15.6, 25.6, 6.0, 2.50, 0.00, 0.00],
+      [24, 2.0, 131.4, 29.2, 6.8, 1.95, 0.66, 0.15],
+      [25, 2.5, 96.6, 40.5, 8.1, 0.70, 0.67, 0.10],
+      [26, 3.5, 22.8, 4.9, 6.2, 0.00, 1.35, 0.00],
+      [27, 4.0, 20.3, 4.5, 7.9, 0.35, 0.00, 0.05],
+      [28, 4.0, 25.0, 20.4, 7.2, 0.00, 0.00, 0.10],
+      [29, 3.7, 9.2, 26.4, 3.6, 5.75, 0.00, 0.00],
+      [30, 2.7, 50.3, 23.3, 7.5, 0.00, 0.63, 0.05],
+      [31, 4.0, 7.1, 26.1, 6.4, 0.75, 0.00, 0.11],
+      [32, 4.5, 12.5, 6.0, 3.5, 0.00, 0.00, 0.00],
+      [33, 2.6, 142.0, 57.0, 9.1, 0.00, 0.36, 0.00],
+      [34, 3.7, 5.0, 6.4, 7.3, 1.55, 1.12, 0.05],
+      [35, 2.9, 33.9, 4.3, 10.2, 1.20, 0.00, 0.00],
+      [36, 2.9, 75.6, 21.6, 7.6, 0.70, 0.00, 0.15],
+      [37, 2.1, 143.2, 54.2, 9.2, 0.25, 2.36, 0.15],
+      [38, 2.9, 43.2, 27.1, 7.1, 0.00, 1.13, 0.10],
+      [39, 3.5, 18.8, 27.9, 5.3, 2.75, 0.00, 0.00],
+      [40, 5.0, 0.0, 0.0, 0.0, 0.00, 0.00, 0.00]
+    ]
+  },
+  "cloud_copula": {
+    "source": "赵帅同济博士论文第 4 章（补齐 X5 剥落并修正 En=0.0333 与尾端截断）",
+    "page": "Ch.4 表 4.5/4.8/4.10/4.14/4.15",
+    "levels": ["Ⅰ", "Ⅱ", "Ⅲ", "Ⅳ", "Ⅴ"],
+    "level_desc": {"Ⅰ": "健康", "Ⅱ": "轻微受损", "Ⅲ": "中度受损", "Ⅳ": "严重受损", "Ⅴ": "极端受损"},
+    "secondary": [
+      {"key": "X1", "name": "纵向沉降", "indicators": ["X11", "X12"], "copula": "gaussian", "theta": -0.0627},
+      {"key": "X2", "name": "横向变形", "indicators": ["X21"], "copula": "none", "theta": 0.0},
+      {"key": "X3", "name": "渗漏水", "indicators": ["X31", "X32", "X33", "X34"], "copula": "gaussian", "theta": 0.0},
+      {"key": "X4", "name": "裂缝", "indicators": ["X41", "X42"], "copula": "gaussian", "theta": -0.0627},
+      {"key": "X5", "name": "剥落", "indicators": ["X51", "X52"], "copula": "gaussian", "theta": 0.0}
+    ],
+    "indicators": {
+      "X11": {"name": "累计沉降量", "unit": "mm", "ex": [15, 45, 75, 105, 120], "en": [5, 5, 5, 5, 5], "zero_absent": false, "descending": false},
+      "X12": {"name": "差异沉降量", "unit": "mm/100m", "ex": [10, 26.5, 40, 53.5, 60], "en": [3.33, 2.167, 2.33, 2.167, 2.167], "zero_absent": false, "descending": false},
+      "X21": {"name": "横向收敛", "unit": "mm", "ex": [15.5, 40.3, 62, 86.8, 99.2], "en": [5.167, 3.1, 4.133, 4.133, 4.133], "zero_absent": false, "descending": false},
+      "X31": {"name": "单点渗水面积", "unit": "m2", "ex": [0.05, 0.135, 0.2, 0.265, 0.3], "en": [0.017, 0.012, 0.01, 0.012, 0.012], "zero_absent": true, "descending": false},
+      "X32": {"name": "每100m2渗漏点数", "unit": "个", "ex": [0.5, 2.0, 4.0, 6.0, 7.0], "en": [0.167, 0.333, 0.333, 0.333, 0.333], "zero_absent": false, "descending": false},
+      "X33": {"name": "渗漏位置评分", "unit": "score_0_1", "ex": [0.9, 0.7, 0.5, 0.3, 0.1], "en": [0.0333, 0.0333, 0.0333, 0.0333, 0.0333], "zero_absent": true, "descending": true},
+      "X34": {"name": "渗漏状态评分", "unit": "score_0_1", "ex": [0.9, 0.7, 0.5, 0.3, 0.1], "en": [0.0333, 0.0333, 0.0333, 0.0333, 0.0333], "zero_absent": true, "descending": true},
+      "X41": {"name": "裂缝长度", "unit": "m", "ex": [0.25, 0.75, 1.5, 2.5, 3.0], "en": [0.083, 0.083, 0.167, 0.167, 0.167], "zero_absent": true, "descending": false},
+      "X42": {"name": "裂缝宽度", "unit": "mm", "ex": [0.1, 0.35, 0.75, 1.5, 2.0], "en": [0.0333, 0.05, 0.083, 0.167, 0.167], "zero_absent": true, "descending": false},
+      "X51": {"name": "剥落直径", "unit": "mm", "ex": [12.5, 37.5, 62.5, 112.5, 150.0], "en": [4.167, 4.167, 4.167, 12.5, 12.5], "zero_absent": true, "descending": false},
+      "X52": {"name": "剥落深度", "unit": "mm", "ex": [2.5, 5.0, 20.0, 40.0, 50.0], "en": [0.833, 1.667, 3.333, 3.333, 3.333], "zero_absent": true, "descending": false}
+    },
+    "accumulation_table": [
+      [1, 1, 2, 3, 4],
+      [1, 2, 2, 3, 4],
+      [2, 2, 3, 3, 4],
+      [3, 3, 3, 4, 5],
+      [4, 4, 4, 5, 5]
+    ]
+  }
+}
