@@ -1,0 +1,553 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#090b0f" />
+    <title>TunnelCrew · 盾构隧道激光点云健康诊断工作台</title>
+    <link rel="stylesheet" href="./styles.css?v=2.0.1" />
+    <script type="importmap">
+      {
+        "imports": {
+          "three": "./vendor/three.module.min.js",
+          "three/addons/controls/OrbitControls.js": "./vendor/OrbitControls.js"
+        }
+      }
+    </script>
+  </head>
+  <body>
+    <!-- LAYER 0: FULL-BLEED 3D LiDAR + CUTAWAY STAGE (100vw x 100dvh) -->
+    <div id="stage-root" aria-label="三维盾构隧道激光点云画布">
+      <canvas id="webgl-canvas"></canvas>
+    </div>
+
+    <!-- LAYER 1: SUBTLE GRAIN + STUDIO VIGNETTE -->
+    <div class="grain-overlay" aria-hidden="true"></div>
+    <div class="vignette-overlay" aria-hidden="true"></div>
+
+    <!-- LAYER 2: LIVE 3D-PROJECTED OPENCV DEFECT BOUNDING BOXES -->
+    <div id="opencv-hud-layer" aria-label="三维病害检测方框叠加层"></div>
+
+    <!-- LAYER 3: 2D UNFOLDED MATRIX (T/CECS 788-2020 图 C.0.13) -->
+    <section id="unfold-2d-layer" hidden aria-label="二维国标盾构管片展布图">
+      <div class="unfold-card glass-surface">
+        <div class="unfold-header">
+          <div>
+            <h2 class="unfold-title">盾构管片环向展布图（T/CECS 788-2020 附录 C 图 C.0.13）</h2>
+            <p class="unfold-sub">第 100~180 环 · 6 块错缝管片（F / L1 / L2 / B1 / B2 / B3）· 点击任意管片联动单环四级溯源</p>
+          </div>
+          <div class="unfold-legend">
+            <span id="unfold-count-badge" class="round-pill mono">显示 81 / 81 环</span>
+            <span class="legend-item"><span class="legend-swatch" style="background:var(--g1)"></span>1 级</span>
+            <span class="legend-item"><span class="legend-swatch" style="background:var(--g2)"></span>2 级</span>
+            <span class="legend-item"><span class="legend-swatch" style="background:var(--g3)"></span>3 级</span>
+            <span class="legend-item"><span class="legend-swatch" style="background:var(--g4)"></span>4 级</span>
+            <span class="legend-item"><span class="legend-swatch" style="background:var(--g5)"></span>5 级</span>
+          </div>
+        </div>
+        <div class="unfold-scroll scroller">
+          <svg id="unfold-svg" role="img" aria-label="盾构管片展布矩阵"></svg>
+        </div>
+      </div>
+    </section>
+
+    <!-- LAYER 4: 1-SCREEN POSTER ENTRY HERO (NO WHITE CARD SLOP) -->
+    <section id="entry-overlay" data-screen-label="01-Entry-Hero" aria-label="TunnelCrew 工程入口封面">
+      <header class="entry-top">
+        <div class="brand-lockup">
+          <span class="brand-mark" aria-hidden="true">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10"/><path d="m9 12 2 2 4-4"/></svg>
+          </span>
+          <span>TunnelCrew</span>
+          <span class="brand-sep"></span>
+          <span class="brand-sub">盾构隧道多智能体健康诊断工作台</span>
+        </div>
+        <div class="entry-spec-pill mono">
+          <span class="status-dot"></span>
+          <span>T/CECS 788-2020 · 规则快照 cecs788_v1.0</span>
+        </div>
+      </header>
+
+      <div class="entry-bottom">
+        <div class="entry-editorial">
+          <div class="entry-kicker">
+            <span class="entry-kicker-line"></span>
+            <span>MMS 激光点云 · OpenCV 病害定位 · 确定性验算</span>
+          </div>
+          <h1 class="entry-headline">每一环盾构健康评估，<br />皆有算式、条文与代码可查</h1>
+          <p class="entry-desc">
+            多智能体协同编写带国标条款锚点的评估脚本，经隔离沙箱与独立基准逐环对拍锁数，在三维点云与实模剖切隧道中实时标框、纠偏自愈并四级溯源。
+          </p>
+          <div class="entry-actions">
+            <button id="btn-enter-workbench" type="button" class="btn btn-primary btn-lg">
+              <span>进入三维诊断工作台</span>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>
+            </button>
+            <button id="btn-enter-replay" type="button" class="btn btn-lg">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="6 3 20 12 6 21 6 3"/></svg>
+              <span>观看 81 环自愈回放</span>
+            </button>
+          </div>
+          <div class="entry-meta-strip">
+            <span><strong>81 环</strong> 国标官方基准</span>
+            <span><strong>582 环</strong> 上海地铁实测</span>
+            <span><strong>三模型</strong> 逐环零偏差验算</span>
+          </div>
+        </div>
+
+        <aside class="entry-telemetry" aria-label="三维隧道几何参数">
+          <div>OD <span class="val">6200 mm</span> / ID <span class="val">5500 mm</span></div>
+          <div>拼装 <span class="val">6 块错缝管片 · 环宽 1200 mm</span></div>
+          <div>点云 <span class="val">36,220 pts · 实时 OpenCV 标框</span></div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- LAYER 5: FULL-BLEED WORKBENCH HUD CHROME -->
+    <div id="workbench-chrome" data-screen-label="02-Workbench" hidden>
+      <!-- 5A. Top 48px Single-Line Floating Chrome -->
+      <header class="topbar glass-surface">
+        <div class="topbar-left">
+          <button id="btn-brand-home" type="button" class="btn btn-ghost" style="padding:0 8px;height:30px;" title="返回封面视口">
+            <span class="brand-mark" style="width:22px;height:22px;border-radius:6px;">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10"/><path d="m9 12 2 2 4-4"/></svg>
+            </span>
+            <span style="font-weight:600;color:var(--ink-primary);">TunnelCrew</span>
+          </button>
+          <span class="brand-sep"></span>
+          <button id="btn-context-drawer" type="button" class="context-trigger" aria-label="切换检测算例与归档">
+            <span id="status-pill-dot" class="status-dot" title="已验算交付"></span>
+            <span id="context-dataset-name" class="truncate-label">国标 81 环官方基准（100~180）</span>
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+          </button>
+          <span id="status-pill-text" hidden>已验算交付 · 零偏差</span>
+        </div>
+
+        <div class="topbar-center">
+          <div id="view-seg-group" class="seg-tabs" role="group" aria-label="三维与二维视图切换">
+            <span class="seg-indicator" aria-hidden="true"></span>
+            <button type="button" class="seg-btn" data-mode="hybrid" aria-pressed="true">点云混合</button>
+            <button type="button" class="seg-btn" data-mode="particle" aria-pressed="false">纯点云</button>
+            <button type="button" class="seg-btn" data-mode="solid" aria-pressed="false">实模剖切</button>
+            <button type="button" class="seg-btn" data-mode="unfold2d" aria-pressed="false">二维展布图</button>
+          </div>
+          <button id="btn-toggle-cv" type="button" class="cv-toggle-btn" aria-pressed="true" title="开关三维病害 OpenCV 方框标注">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><circle cx="12" cy="12" r="2"/></svg>
+            <span>OpenCV 标框</span>
+          </button>
+        </div>
+
+        <div class="topbar-right">
+          <select id="fault-select" class="select-compact" aria-label="演练模式选择">
+            <option value="none">正常诊断模式</option>
+            <option value="e401" selected>故障演练：E-401 舍入偏差自愈</option>
+            <option value="e301">故障演练：E-301 安全门禁拦截</option>
+            <option value="e201">故障演练：E-201 量纲越界守卫</option>
+          </select>
+          <button id="btn-replay-run" type="button" class="btn" title="回放 E-401 两轮纠偏自愈过程">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>
+            <span>自愈回放</span>
+          </button>
+          <button id="btn-start-run" type="button" class="btn btn-primary">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="6 3 20 12 6 21 6 3"/></svg>
+            <span>开始诊断</span>
+          </button>
+          <button type="button" class="btn btn-icon" data-open-provider title="模型供应商与规则配置" aria-label="打开模型配置">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
+          </button>
+        </div>
+      </header>
+
+      <!-- 5B. Left Edge Slim Tool Rail (44px) -->
+      <nav class="left-rail glass-surface" aria-label="数据与工具导航">
+        <button type="button" class="rail-btn" data-drawer="datasets" aria-expanded="false" title="检测算例库与表格导入" aria-label="检测算例库">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5V19A9 3 0 0 0 21 19V5"/><path d="M3 12A9 3 0 0 0 21 12"/></svg>
+        </button>
+        <button type="button" class="rail-btn" data-drawer="photos" aria-expanded="false" title="病害影像库（P06 待复核）" aria-label="病害影像库">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>
+          <span class="rail-badge" aria-hidden="true"></span>
+        </button>
+        <button type="button" class="rail-btn" data-drawer="history" aria-expanded="false" title="历史运行归档与一致性对比" aria-label="历史运行归档">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+        </button>
+        <span class="rail-divider" aria-hidden="true"></span>
+        <button id="btn-reset-cam" type="button" class="rail-btn" title="复位三维相机视角" aria-label="复位三维视角">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/></svg>
+        </button>
+      </nav>
+
+      <!-- 5C. Bottom-Center Floating Telemetry & Filter Capsule -->
+      <section class="bottom-dock glass-surface" aria-label="核心诊断读数与环号筛选">
+        <button type="button" class="dock-metric" data-focus-ring="112">
+          <span class="dock-metric-label">区间综合等级</span>
+          <span class="dock-metric-val num is-g5">5 级</span>
+        </button>
+        <span class="dock-sep"></span>
+        <button type="button" class="dock-metric" data-focus-ring="112">
+          <span class="dock-metric-label">5 级大修环段</span>
+          <span class="dock-metric-val mono is-g5">110~160 环</span>
+        </button>
+        <span class="dock-sep"></span>
+        <button type="button" class="dock-metric" data-focus-ring="140">
+          <span class="dock-metric-label">TSI 服役指数</span>
+          <span class="dock-metric-val mono">3.01</span>
+        </button>
+        <span class="dock-sep"></span>
+        <button type="button" class="dock-metric" data-focus-ring="152">
+          <span class="dock-metric-label">云-Copula 等级</span>
+          <span class="dock-metric-val is-g4">Ⅳ 级</span>
+        </button>
+        <span class="dock-sep"></span>
+        <button type="button" class="dock-metric" data-focus-ring="112">
+          <span class="dock-metric-label">独立验算 · 2 轮</span>
+          <span class="dock-metric-val is-ok">零偏差通过</span>
+        </button>
+        <span class="dock-sep"></span>
+        <div class="dock-filters" role="group" aria-label="病害等级过滤">
+          <button type="button" class="filter-chip" data-grade="all" aria-pressed="true">全部</button>
+          <button type="button" class="filter-chip" data-grade="5" aria-pressed="false">5 级 (43)</button>
+          <button type="button" class="filter-chip" data-grade="redline" aria-pressed="false">红线</button>
+        </div>
+        <form id="ring-jump-form" class="dock-jump">
+          <input id="ring-jump-input" type="number" min="100" max="180" value="112" aria-label="输入环号快速定位" />
+          <button type="submit" class="micro-btn" style="height:26px;">定位</button>
+        </form>
+      </section>
+
+      <!-- 5D. Right Edge Expand Tab (shown when inspector is collapsed) -->
+      <button id="btn-expand-inspector" type="button" class="inspector-expand-tab glass-surface">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>
+        <span>展开检查器</span>
+      </button>
+
+      <!-- 5E. Right Floating Collapsible Precision Inspector (356px) -->
+      <aside id="right-inspector" class="right-inspector glass-surface" aria-label="多智能体协作与四级溯源检查器">
+        <div class="inspector-head">
+          <div id="inspector-seg-group" class="seg-tabs" role="group" aria-label="检查器分页">
+            <span class="seg-indicator" aria-hidden="true"></span>
+            <button type="button" class="seg-btn" data-tab="timeline" aria-pressed="true">诊断流</button>
+            <button type="button" class="seg-btn" data-tab="vision" aria-pressed="false">视觉复核</button>
+            <button type="button" class="seg-btn" data-tab="trace" aria-pressed="false">报告溯源</button>
+          </div>
+          <button id="btn-collapse-inspector" type="button" class="btn btn-ghost btn-icon" title="收起右侧检查器，全屏浏览三维隧道" aria-label="收起检查器">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>
+          </button>
+        </div>
+
+        <div class="inspector-body scroller">
+          <!-- TAB 1: Multi-Agent Self-Heal Hairline Timeline -->
+          <div id="panel-timeline">
+            <div class="hl-row">
+              <div class="hl-row-meta">
+                <span class="agent-tag">规划智能体</span>
+                <span class="round-pill">第 1 轮 · +0.04s</span>
+              </div>
+              <p class="hl-text">已拆解 4 步执行方案：附录 B 单病害定级、式 5.0.4 THIR 叠加、5.0.9 区段合并与三方法交叉仲裁。</p>
+            </div>
+
+            <div class="hl-row">
+              <div class="hl-row-meta">
+                <span class="agent-tag">编程智能体</span>
+                <span class="round-pill">第 1 轮 · 174 行</span>
+              </div>
+              <p class="hl-text">生成含 12 处国标条款锚点的独立计算脚本，静态语法与安全门禁通过，隔离沙箱耗时 0.04 秒。</p>
+            </div>
+
+            <div class="hl-row is-alert">
+              <div class="hl-row-meta">
+                <span class="agent-tag" style="color:#fca5a5;">独立验算 · 检出 E-401 偏差</span>
+                <span class="round-pill is-err">驳回重写</span>
+              </div>
+              <p class="hl-text">基准对拍检出第 112、116 环 THIR 偏差：第 1 轮误用银行家舍入将 4.5 判为 4 级，违背国标数学四舍五入。已退回编程智能体定向修复。</p>
+              <div class="hl-actions">
+                <button type="button" class="micro-btn is-danger" data-jump-ring="112">聚焦第 112 环</button>
+                <button type="button" class="micro-btn is-danger" data-jump-ring="116">聚焦第 116 环</button>
+                <button type="button" class="micro-btn is-accent" data-open-diff>查看红绿差异</button>
+              </div>
+            </div>
+
+            <div class="hl-row">
+              <div class="hl-row-meta">
+                <span class="agent-tag">编程智能体</span>
+                <span class="round-pill">第 2 轮 · 自愈修复</span>
+              </div>
+              <p class="hl-text">修正第 137 行舍入逻辑，改用确定性半进位函数确保 4.5 严格进位为 5 级。</p>
+            </div>
+
+            <div class="hl-row">
+              <div class="hl-row-meta">
+                <span class="agent-tag" style="color:#86efac;">独立验算 · 零偏差交付</span>
+                <span class="round-pill is-ok">89 / 89 项全过</span>
+              </div>
+              <p class="hl-text">81 环逐环 THIR、3 个对策区段（110~160 环为 5 级）、TSI 3.01 与云-Copula Ⅳ 级全部零误差通过，4 类归档产物已落库。</p>
+              <div class="hl-actions">
+                <button type="button" class="micro-btn" data-open-diff>审阅完整代码差异</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- TAB 2: Vision OpenCV & HITL Review -->
+          <div id="panel-vision" hidden>
+            <div class="hl-row is-hitl">
+              <div class="hl-row-meta">
+                <span id="vision-photo-title" class="agent-tag">P06 · 第 144 环 F 块</span>
+                <span id="hitl-status-badge" class="round-pill is-err">需人工复核</span>
+              </div>
+              <p id="vision-photo-sub" class="hl-text">低照度拱顶渗漏水（无标尺）</p>
+
+              <div class="vision-frame">
+                <img id="vision-main-img" src="./assets/p06_leakage.png" alt="盾构管片实拍病害影像" />
+                <svg id="vision-cv-svg" class="vision-cv-overlay" viewBox="0 0 400 250" preserveAspectRatio="none"></svg>
+              </div>
+
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:6px;">
+                <span id="vision-measure-text" class="mono" style="font-size:11px;color:var(--ink-secondary);">像素区域 18.4% · 物理面积待标定</span>
+                <div style="display:inline-flex;gap:4px;flex-shrink:0;">
+                  <button id="btn-photo-raw" type="button" class="micro-btn">原图</button>
+                  <button id="btn-photo-cv" type="button" class="micro-btn is-accent">OpenCV 标注</button>
+                </div>
+              </div>
+
+              <div id="hitl-action-row" style="margin-top:10px;padding-top:10px;border-top:1px solid rgba(255,255,255,0.08);">
+                <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;">
+                  <label for="scale-input" style="font-size:11.5px;color:var(--ink-secondary);white-space:nowrap;">标定比例尺 (mm/px)</label>
+                  <input id="scale-input" type="number" step="0.01" value="0.22" style="flex:1;height:28px;padding:0 8px;border-radius:6px;border:1px solid var(--hairline);background:var(--surface-recessed);color:var(--ink-primary);font-family:var(--font-mono);font-size:12px;" />
+                </div>
+                <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+                  <button id="btn-hitl-confirm" type="button" class="btn btn-success-soft" style="height:30px;font-size:12px;">确认并写入台账</button>
+                  <button id="btn-hitl-reject" type="button" class="btn btn-danger-soft" style="height:30px;font-size:12px;">驳回排除误报</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="hl-row">
+              <div class="hl-row-meta">
+                <span class="agent-tag">实拍影像快速切换</span>
+                <span class="mono" style="font-size:11px;color:var(--ink-muted);">4 张精选实拍</span>
+              </div>
+              <div class="photo-strip">
+                <button type="button" class="photo-thumb" data-photo-id="P06" aria-pressed="true">
+                  <img src="./assets/p06_leakage.png" alt="P06 渗漏水" />
+                  <span class="photo-thumb-label">P06</span>
+                </button>
+                <button type="button" class="photo-thumb" data-photo-id="P01" aria-pressed="false">
+                  <img src="./assets/p01_crack.png" alt="P01 裂缝" />
+                  <span class="photo-thumb-label">P01</span>
+                </button>
+                <button type="button" class="photo-thumb" data-photo-id="P07" aria-pressed="false">
+                  <img src="./assets/p07_spalling.jpg" alt="P07 剥落露筋" />
+                  <span class="photo-thumb-label">P07</span>
+                </button>
+                <button type="button" class="photo-thumb" data-photo-id="P08" aria-pressed="false">
+                  <img src="./assets/p08_leaching.png" alt="P08 泛碱" />
+                  <span class="photo-thumb-label">P08</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- TAB 3: 4-Level Traceability Drilldown -->
+          <div id="panel-trace" hidden>
+            <div class="hl-row">
+              <div class="hl-row-meta">
+                <span class="agent-tag">第一级 · 单环算式拆解</span>
+                <span id="trace-ring-badge" class="mono" style="font-size:12px;font-weight:600;color:var(--g5);">第 112 环 · 5 级</span>
+              </div>
+              <p id="trace-formula-val" class="mono" style="margin:6px 0 8px;font-size:12px;color:var(--ink-primary);">THIR = 4 + 0.5 = 4.5 → 四舍五入 = 5 级</p>
+              <div id="trace-defects-list"></div>
+            </div>
+
+            <div class="hl-row">
+              <div class="hl-row-meta">
+                <span class="agent-tag">第二级 · 国家标准依据</span>
+                <span class="round-pill mono">T/CECS788-5.0.4 · 印 p.21</span>
+              </div>
+              <p class="hl-text">单环结构健康度按病害实例最不利等级叠加其余同环病害权重后四舍五入取整；存在 5 级病害或计算值超 5 时直接判 5 级。</p>
+            </div>
+
+            <div class="hl-row">
+              <div class="hl-row-meta">
+                <span class="agent-tag">第三级 · 验算脚本精确行号</span>
+                <button type="button" class="micro-btn is-accent" data-open-diff>展开红绿差异</button>
+              </div>
+              <div class="code-block">
+                <div class="code-line"><span class="code-ln">124</span><span># @rule[T/CECS788-5.0.4]</span></div>
+                <div class="code-line is-hl"><span class="code-ln">125</span><span>tr = sdk.compute_ring_thir(</span></div>
+                <div class="code-line is-hl"><span class="code-ln">126</span><span>  inst_grades, wi_map,</span></div>
+                <div class="code-line is-hl"><span class="code-ln">127</span><span>  use_bankers_round=False</span></div>
+                <div class="code-line is-hl"><span class="code-ln">128</span><span>)</span></div>
+              </div>
+            </div>
+
+            <div class="hl-row" style="border-bottom:0;">
+              <div class="hl-row-meta">
+                <span class="agent-tag">第四级 · 审计产物归档</span>
+                <span class="mono" style="font-size:11px;color:var(--ink-muted);">SHA-256 已校验</span>
+              </div>
+              <div class="hl-actions">
+                <button type="button" class="micro-btn">评估报告.md</button>
+                <button type="button" class="micro-btn">验算脚本.py</button>
+                <button type="button" class="micro-btn">审计轨迹</button>
+                <button type="button" class="micro-btn">对拍凭证</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </aside>
+    </div>
+
+    <!-- SLIDE-OVER LEFT MOTION DRAWER (On-demand Datasets / Photos / History) -->
+    <div id="drawer-backdrop" class="drawer-backdrop"></div>
+    <aside id="left-motion-drawer" class="motion-drawer glass-surface" aria-label="算例、影像与归档抽屉">
+      <div class="drawer-header">
+        <h2 id="drawer-title-text" class="drawer-title">检测算例与台账</h2>
+        <button id="btn-close-drawer" type="button" class="btn btn-ghost btn-icon" aria-label="关闭抽屉">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+        </button>
+      </div>
+      <div class="drawer-body scroller">
+        <div data-drawer-pane="datasets">
+          <div class="drawer-section-label">内置黄金基准算例</div>
+          <button type="button" class="drawer-item is-selected" data-dataset="case1" data-label="国标 81 环官方基准（100~180）">
+            <span style="font-weight:600;font-size:12.5px;">国标 81 环官方基准</span>
+            <span class="mono" style="font-size:11px;color:var(--ink-secondary);">第 100~180 环 · 172 条记录 · T/CECS 788</span>
+          </button>
+          <button type="button" class="drawer-item" data-dataset="case2" data-label="上海地铁 582 环实测与三方法">
+            <span style="font-weight:600;font-size:12.5px;">上海地铁 582 环实测与三方法</span>
+            <span class="mono" style="font-size:11px;color:var(--ink-secondary);">第 1~582 环 · TSI 3.97 · 云-Copula Ⅰ 级</span>
+          </button>
+          <button type="button" class="drawer-item" data-dataset="case3" data-label="红线边界与异常守卫算例（24 环）">
+            <span style="font-weight:600;font-size:12.5px;">红线边界与异常守卫算例</span>
+            <span class="mono" style="font-size:11px;color:var(--ink-secondary);">第 201~224 环 · 含 5.0.12 RL-3 与未知病害</span>
+          </button>
+        </div>
+
+        <div data-drawer-pane="photos" hidden>
+          <div class="drawer-section-label">管片病害实拍台账</div>
+          <button type="button" class="drawer-item" data-drawer-photo="P06">
+            <span style="font-weight:600;font-size:12.5px;color:#f0b04c;">P06 · 第 144 环 F 块（待人工复核）</span>
+            <span class="mono" style="font-size:11px;color:var(--ink-secondary);">低照度渗漏水 · 置信度 62% · 无标尺</span>
+          </button>
+          <button type="button" class="drawer-item" data-drawer-photo="P01">
+            <span style="font-weight:600;font-size:12.5px;">P01 · 第 112 环 L1 块</span>
+            <span class="mono" style="font-size:11px;color:var(--ink-secondary);">横向贯穿裂缝 · 缝宽 2.10 mm · 5 级</span>
+          </button>
+          <button type="button" class="drawer-item" data-drawer-photo="P07">
+            <span style="font-weight:600;font-size:12.5px;color:#fca5a5;">P07 · 第 152 环 F 块（5.0.12 红线）</span>
+            <span class="mono" style="font-size:11px;color:var(--ink-secondary);">混凝土剥落露筋 · 直径 160 mm</span>
+          </button>
+          <button type="button" class="drawer-item" data-drawer-photo="P08">
+            <span style="font-weight:600;font-size:12.5px;">P08 · 第 158 环 B3 块</span>
+            <span class="mono" style="font-size:11px;color:var(--ink-secondary);">渗水伴生泛碱析钙 · 5 级大修段</span>
+          </button>
+        </div>
+
+        <div data-drawer-pane="history" hidden>
+          <div class="drawer-section-label">可复现历史运行归档</div>
+          <button type="button" class="drawer-item is-selected" data-open-diff>
+            <span style="font-weight:600;font-size:12.5px;">81 环官方基准 · E-401 纠偏自愈归档</span>
+            <span class="mono" style="font-size:11px;color:var(--ink-secondary);">2 轮收敛 · 指纹 dbcf5785 · 零偏差</span>
+          </button>
+          <button type="button" class="drawer-item">
+            <span style="font-weight:600;font-size:12.5px;">81 环官方基准 · 一次通过归档</span>
+            <span class="mono" style="font-size:11px;color:var(--ink-secondary);">1 轮收敛 · 指纹 dbcf5785 · 100% 一致</span>
+          </button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- NATIVE <dialog>: CODE RED/GREEN DIFF MODAL (modern-web-guidance: dialog + top-layer animation) -->
+    <dialog id="diff-dialog" class="obsidian-dialog" closedby="any" aria-labelledby="diff-dialog-title">
+      <div class="dialog-head">
+        <h1 id="diff-dialog-title">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M13 6h3a2 2 0 0 1 2 2v7"/><line x1="6" x2="6" y1="9" y2="21"/></svg>
+          <span>计算脚本两轮自愈红绿差异与归因审阅</span>
+        </h1>
+        <button type="button" class="btn btn-ghost btn-icon" data-close-dialog aria-label="关闭代码差异弹窗">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+        </button>
+      </div>
+      <div class="dialog-body scroller">
+        <div style="padding:10px 12px;border-radius:8px;background:rgba(223,107,59,0.10);border:1px solid rgba(223,107,59,0.34);margin-bottom:14px;">
+          <div style="font-size:12.5px;font-weight:600;color:#fdba74;">第 1 轮归因驳回 · E-401 · 退回目标：编程智能体</div>
+          <div style="font-size:12px;color:var(--ink-secondary);margin-top:3px;">
+            根因：第 112、116 环误用银行家舍入将 4.5 判为 4 级。修复指令：启用确定性数学四舍五入，确保 4.5 严格进位至 5 级。
+          </div>
+        </div>
+        <div class="diff-grid">
+          <div>
+            <div style="font-size:11.5px;color:var(--ink-muted);margin-bottom:6px;">相对第 1 轮红绿差异</div>
+            <div class="code-block">
+              <div class="code-line"><span class="code-ln">135</span><span># @rule[T/CECS788-5.0.4]</span></div>
+              <div class="code-line is-del"><span class="code-ln">-</span><span>tr = sdk.compute_ring_thir(inst_grades, wi_map, use_bankers_round=True)</span></div>
+              <div class="code-line is-add"><span class="code-ln">+</span><span>tr = sdk.compute_ring_thir(inst_grades, wi_map, use_bankers_round=False)</span></div>
+              <div class="code-line"><span class="code-ln">138</span><span>final_grade = 4 if (redlines and tr["thir"] &lt; 4) else tr["thir"]</span></div>
+            </div>
+          </div>
+          <div>
+            <div style="font-size:11.5px;color:var(--ink-muted);margin-bottom:6px;">第 2 轮已验算通过片段（退出码 0 · 耗时 34 ms）</div>
+            <div class="code-block">
+              <div class="code-line"><span class="code-ln">124</span><span># @rule[T/CECS788-5.0.4]</span></div>
+              <div class="code-line is-hl"><span class="code-ln">125</span><span>def eval_ring(recs, rules):</span></div>
+              <div class="code-line is-hl"><span class="code-ln">126</span><span>  tr = sdk.compute_ring_thir(g, w, False)</span></div>
+              <div class="code-line"><span class="code-ln">127</span><span>  return {"thir": tr["thir"]}</span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </dialog>
+
+    <!-- NATIVE <dialog>: MODEL PROVIDER CONFIG MODAL -->
+    <dialog id="provider-dialog" class="obsidian-dialog" closedby="any" aria-labelledby="provider-dialog-title" style="width:min(640px, calc(100vw - 48px));">
+      <div class="dialog-head">
+        <h1 id="provider-dialog-title">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+          <span>多供应商模型路由与脱敏凭据配置</span>
+        </h1>
+        <button type="button" class="btn btn-ghost btn-icon" data-close-dialog aria-label="关闭模型配置弹窗">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+        </button>
+      </div>
+      <div class="dialog-body scroller">
+        <div style="display:flex;align-items:center;justify-content:space-between;padding:12px 14px;border-radius:10px;background:var(--accent-soft);border:1px solid var(--accent-border);margin-bottom:12px;">
+          <div>
+            <div style="font-weight:600;">DeepSeek · 默认主引擎</div>
+            <div class="mono" style="font-size:11.5px;color:var(--ink-secondary);margin-top:2px;">deepseek-flash · 凭据已脱敏（sk-...5110）</div>
+          </div>
+          <span class="round-pill is-ok">探活通过 · 903 ms</span>
+        </div>
+        <p class="hl-text">支持按 5 个专职智能体角色（视觉巡检 / 规划 / 编程 / 归因路由 / 报告仲裁）分别指定兼容供应商或切换本地离线模型；更换服务地址时服务端自动清除旧凭据。</p>
+      </div>
+    </dialog>
+
+    <!-- BAOYU-DESIGN IN-PAGE TWEAKS CONTROL (Collapsed by default) -->
+    <div class="tweaks-wrap">
+      <div id="tweaks-panel" class="tweaks-panel glass-surface" hidden>
+        <div style="font-size:11.5px;font-weight:600;color:var(--ink-primary);padding-bottom:6px;border-bottom:1px solid var(--hairline);">视效与状态快捷切态</div>
+        <div class="tweak-row">
+          <span>封面 / 工作台切换</span>
+          <button id="tweak-stage-btn" type="button" class="micro-btn is-accent">切换视图</button>
+        </div>
+        <label class="tweak-row">
+          <span>激光断面扫频波</span>
+          <input id="tweak-scan-check" type="checkbox" checked />
+        </label>
+        <label class="tweak-row">
+          <span>OpenCV 三维坏点方框</span>
+          <input id="tweak-cv-check" type="checkbox" checked />
+        </label>
+        <label class="tweak-row">
+          <span>点云粒子尺寸</span>
+          <input id="tweak-particle-range" type="range" min="0.6" max="1.6" step="0.1" value="1.0" style="width:104px;" />
+        </label>
+      </div>
+      <button id="btn-tweaks-toggle" type="button" class="btn glass-surface tweaks-trigger" aria-expanded="false">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="21" x2="14" y1="4" y2="4"/><line x1="10" x2="3" y1="4" y2="4"/><line x1="21" x2="12" y1="12" y2="12"/><line x1="8" x2="3" y1="12" y2="12"/><line x1="21" x2="16" y1="20" y2="20"/><line x1="12" x2="3" y1="20" y2="20"/><line x1="14" x2="14" y1="2" y2="6"/><line x1="8" x2="8" y1="10" y2="14"/><line x1="16" x2="16" y1="18" y2="22"/></svg>
+        <span>视效微调</span>
+      </button>
+    </div>
+
+    <script type="module" src="./app.js?v=2.0.1"></script>
+  </body>
+</html>

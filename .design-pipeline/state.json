@@ -5,7 +5,21 @@
   "mode": "brief",
   "director": null,
   "assistedBy": null,
-  "decisions": {},
+  "decisions": {
+    "intake": {
+      "answer": "TunnelCrew 盾构隧道多智能体健康诊断与三维激光点云工作台（桌面端 ≥1280px），大改版为高质感深空曜石精密仪器台（Apple Pro / Blender / Palantir Foundry 风格），100% 全屏三维点云与实模剖切主视口 + OpenCV 坏点三维方框标注 + 按需抽屉与悬浮遥测条；全部内容基于国标 T/CECS 788-2020 81 环/582 环真值与本地实拍病害照片，系统 CJK 字体 + 唯一 Lucide 图标库。",
+      "briefSha256": "sha256:a2a3162b773d0d67115c26caf7f2894a98f3daeb38c758cc36ef9f0e673638bc",
+      "by": "owner"
+    },
+    "roles": [
+      {
+        "stage": "intake",
+        "by": "owner",
+        "answer": "TunnelCrew 盾构隧道多智能体健康诊断与三维激光点云工作台（桌面端 ≥1280px），大改版为高质感深空曜石精密仪器台（Apple Pro / Blender / Palantir Foundry 风格），100% 全屏三维点云与实模剖切主视口 + OpenCV 坏点三维方框标注 + 按需抽屉与悬浮遥测条；全部内容基于国标 T/CECS 788-2020 81 环/582 环真值与本地实拍病害照片，系统 CJK 字体 + 唯一 Lucide 图标库。",
+        "at": "2026-11-30T03:08:37.926Z"
+      }
+    ]
+  },
   "gates": {},
   "rules": [],
   "createdAt": "2026-11-29T16:13:11.516Z",
@@ -33,5 +47,5 @@
       "set": "default"
     }
   },
-  "updatedAt": "2026-11-29T16:13:11.521Z"
+  "updatedAt": "2026-11-30T03:08:37.927Z"
 }

@@ -929,7 +929,7 @@ erDiagram
 
 ```text
 【对象】新做：/Users/qingchen/Downloads/隧检/tunnelcrew/web/（React 18 + TypeScript + Vite + Tailwind CSS + Lucide + Three.js 全中文工程诊断单页工作台，由 FastAPI 托管静态产物）
-【定调】对标顶级工业数字孪生与精密工程监测仪器工艺（安静、克制、高信噪比浅色精密画布，拒绝泛滥的暗黑霓虹或通用聊天套壳）；
+【定调】对标 Apple Pro / Blender / Palantir Foundry 深空曜石精密激光工程台（#090B0F 深空基底、100vw 全屏三维激光点云与透视剖切主视口 + 三维 OpenCV 坏点标框、极细半透明悬浮 HUD、按需滑出左抽屉与可折叠右检查器，拒绝廉价荧光霓虹大屏与白盒卡片套娃）；
        ① 首屏 3 秒内即呈现可当答辩海报的「3D 错缝盾构管片数字孪生 + 环号刻度 + 多 Agent 实时推演」专业画面；
        ② 全页原创核心动作：SSE 驱动的 3D 隧道异常环验算纠偏变色 + 3D/2D 展布图/报告数字/代码行四向联动溯源。
 【场景】产品界面
