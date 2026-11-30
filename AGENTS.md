@@ -49,13 +49,15 @@
    - 严禁在代码、配置文件、测试文件、日志、SQLite 或前端响应中硬编码、打印或明文回传任何 API Key。
    - **本地 `.env` 自动加载约定**：项目根目录 `/Users/qingchen/Downloads/隧检/tunnelcrew/.env`（权限 `0600`，已被 `.gitignore` 严格忽略）已由用户存放 `DEEPSEEK_API_KEY`、`DEEPSEEK_BASE_URL`、`DEEPSEEK_MODEL`；`backend/providers.py` 启动时必须自动读取该 `.env` 文件（优先级：`系统环境变量 > 项目根目录 .env > data/.provider_secrets.json`），且子进程沙箱仍必须彻底剥离这些环境变量，禁止向沙箱透传。
    - `/api/providers` 等配置与探活接口必须强校验本机回环 `Host` 与 `Origin`（防 CSRF 窃取 Key）；当用户修改某供应商的 `base_url` 时，强制清空旧 Key 并要求重新输入，禁止将旧 Key 发往新地址。
+   - **模型网关高可用与成本护栏（v3.1）**：`backend/providers.py` 统一管理主备故障转移链（`fallback_order`）、连续 3 次可恢复故障触发 60 秒熔断冷却（Circuit Breaker）、单次运行令牌预算护栏（`token_budget_per_run`，默认 60000）、按 `run_id` 复用的 `httpx.Client` 长连接池以及 `cancel_event` `<300ms` 取消穿透，所有故障切换、熔断与预算拦截均完整写入 `llm_calls` 审计表。
 2. **确定性状态机与独立验算**：
    - 编排层采用纯 Python 确定性状态机，所有状态跃迁单点收口并持久化至 SQLite WAL（`runs / events / llm_calls / code_revisions / artifacts` 五表），禁止覆盖历史 `run_id`。
-   - Coder 生成的 `calc_agent.py` 必须包含 `# @rule[条款ID]` 锚点，执行前必过 AST 静态安全门禁，在 `20s` 超时、`512MB` 内存上限、净化环境变量的独立子进程沙箱中运行，随后经独立确定性 `calc_oracle.py` 执行 3 层对拍校验。
-   - 超过 3 轮仍未收敛必须显式进入 `FAILED` 终态并生成失败诊断报告，严禁静默降级或捏造通过结论。
+   - Coder 仅基于 `tunnel_sdk` 接口契约与 `input.json`/`rules.json` 模式独立编写包含 `# @rule[条款ID]` 锚点的 `calc_agent.py`（严禁将参考脚本塞入 Prompt 抄写）；执行前必过 AST 静态安全门禁（已移除 `pathlib` 放行并封锁 `collections._sys`/`re.sys` 等模块逃逸属性与动态 `open`），在叠加 `sys.addaudithook` 运行时审计钩子、`20s` 超时、`psutil` 512MB RSS 内存看门狗与净化环境变量的独立子进程沙箱中运行，随后经独立确定性 `calc_oracle.py` 执行 3 层对拍校验，并打包含 `tunnel_sdk.py` 的零依赖 `offline_bundle.zip` 脱机复算验证包。
+   - 超过 3 轮仍未收敛必须显式进入 `FAILED` 终态并生成失败诊断报告，严禁静默降级或捏造通过结论；支持 `E-MAX-ROUNDS` 公开演练模式验证 3 轮硬停机制。
 3. **视觉识别防作弊与人机协同（HITL）**：
-   - **严禁作弊**：推理管道（Vision Agent + OpenCV）**绝对禁止**读取、探测或索引 `*_mask.png` 或 `tests/eval_gt_masks/` 目录中的任何真值标注文件；`eval_gt_masks/` 仅限离线准确度评测脚本只读使用。
-   - 只要视觉结果满足以下任一条件：`confidence < 0.75`、缺少物理标定比例尺 `mm_per_pixel`、或命中 `T/CECS 788` 第 `5.0.12` 条红线，系统必须挂起进入 `AWAITING_VISION_CONFIRM`，等待人工确认/修正/驳回，严禁伪造毫米数值。
+   - **严禁作弊**：推理管道（Vision Agent + OpenCV）**绝对禁止**读取、探测或索引 `*_mask.png`、`tests/eval_gt_masks/` 或演示照片元数据 `hint_meta`（`defect_category`/`hitl_expected`）；`eval_gt_masks/` 仅限离线准确度评测脚本只读使用。
+   - 经典 OpenCV 零训练分割管线采用裂缝多尺度黑帽+2D Frangi Hessian 管状滤波、渗水背景光场校正+区域分割、泛碱中位数/MAD 亮区分割与剥落局部粗糙度检测，并规范化 LVLM `[0..1000]` 归一化坐标。
+   - 只要视觉结果满足以下任一条件：`confidence < 0.75`、缺少物理标定比例尺 `mm_per_pixel`、或命中 `T/CECS 788` 第 `5.0.12` 条红线，系统必须挂起进入 `AWAITING_VISION_CONFIRM`，等待人工确认/修正/驳回（确认/驳回后必同步清零 `needs_confirm`，并支持 `reopen` 撤销），严禁伪造毫米数值。
 
 ---
 
@@ -67,7 +69,7 @@
    - **严禁**在可见界面出现：`Mock`、`原型`、`占位`、`API`、`接口`、`字段`、`待核验`、`开发中`、`TODO`、`output/`、`generated_code/`、Python 异常类名、英文混杂提示、emoji 表情符号以及 em-dash（`—`）。
 3. **视觉与交互硬规范**：
    - 图标全站锁定唯一来源：**Lucide**（24 网格、`stroke-width: 2`、圆头），零手绘杂源图标、零 emoji。
-   - 全站遵循 `DESIGN.md` v2.0「深空曜石精密激光工程台」（`#090B0F` 基底、唯一强调色精密钴蓝 `#3B82F6`、暗底标定五级国标状态色、100% 全屏三维激光点云 + 透视剖切 + OpenCV 标框 HUD 布局），拒绝廉价霓虹大屏、AI 紫光渐变与白盒卡片套娃。
+   - 全站遵循 `DESIGN.md` v3.1「深空曜石精密激光工程台」（`#090B0F` 基底、精密钴蓝 `#3B82F6` 单强调色、严格两列零重叠布局、52px 四组顶栏 + 4 步流程引导 + 原生 `popover="auto"`、6 节点多智能体实时协作 DAG 管线带、医疗 CT 反差三维激光点云、582 环动态 120 环滑窗与热力定位带、可点击 Markdown 9 段报告、云-Copula 五维分布与 TSI 动态 40/41 组 PLS 重拟合面板、一键 3 轮确定性稳定性压测弹窗与 3 分钟答辩引导剧本），严禁硬编码假病害框与未诊断伪造着色，拒绝廉价霓虹大屏、AI 紫光渐变与白盒卡片套娃。
    - 所有数值与表格列强制 `font-variant-numeric: tabular-nums`；CSS 全局必须包含 `[hidden] { display: none !important; }`。
    - 每次交付前必须实测**五态**（默认空态 / 运行展开态 / 视觉确认态 / 交付溯源态 / 错误与离线回放态），修改静态资源后必须更新构建版本号，并按“实际渲染像素与计算样式”验证每个可点击控件确有真实响应。
 
@@ -86,7 +88,7 @@
 
 - **当前协作状态**：`docs/project-status.md`
 - **产品与规格事实源**：`docs/PRD.md`（入口索引 `docs/prd/product-prd.md`）、`docs/specs/index.md`、`DESIGN.md`、`MOTION.md`
-- **变更合同索引**：`docs/changes/index.md`（当前活跃 L2 Change：`docs/changes/CHG-20261130-tunnelcrew-v1-build/`）
+- **变更合同索引**：`docs/changes/index.md`（最近已完成 L2 Change：`docs/changes/CHG-20261130-tunnelcrew-v31-tier1-paper-gateway/`）
 - **本对话核验知识与 81 环台账存档**：`docs/context-archive-20261130.md`
 - **跨对话交接入口**：`docs/HANDOFF.md`
 

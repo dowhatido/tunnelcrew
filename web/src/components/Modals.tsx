@@ -1,15 +1,19 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   BookOpen,
   CheckCircle2,
   GitCompare,
   GitCompareArrows,
   KeyRound,
   RefreshCw,
+  ShieldAlert,
+  ShieldCheck,
   Trash2,
   X,
 } from 'lucide-react';
-import { probeProvider, saveProviders } from '../api';
+import { fetchProviders, probeProvider, saveProviders } from '../api';
+import { DEFECT_TYPE_LABELS } from '../constants';
 import type {
   CompareRunsResponse,
   DiffResponse,
@@ -17,6 +21,7 @@ import type {
   ProvidersResponse,
   RoleOverrideValue,
   RulesResponse,
+  StabilityBenchmarkResponse,
 } from '../types';
 
 const ROLE_LABELS: Array<{ key: string; label: string }> = [
@@ -125,7 +130,6 @@ const NativeObsidianDialog: React.FC<NativeObsidianDialogProps> = ({
     el.addEventListener('cancel', handleCancel);
     el.addEventListener('close', handleNativeClose);
 
-    // Fallback light-dismiss when native `closedby="any"` is unsupported
     let pressedOutside = false;
     const isOutside = (e: PointerEvent) => {
       const r = el.getBoundingClientRect();
@@ -204,20 +208,39 @@ export const ProviderConfigModal: React.FC<ProviderConfigModalProps> = ({
   const [apiKeyInput, setApiKeyInput] = useState<string>('');
   const [isDefault, setIsDefault] = useState<boolean>(true);
   const [roleOverrides, setRoleOverrides] = useState<Record<string, RoleOverrideValue>>({});
+  const [fallbackOrder, setFallbackOrder] = useState<string[]>([]);
+  const [tokenBudget, setTokenBudget] = useState<string>('60000');
   const [saving, setSaving] = useState<boolean>(false);
   const [probing, setProbing] = useState<boolean>(false);
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
 
   const providers = data?.providers ?? [];
   const activeProvider = providers.find((p) => p.provider_id === selectedId) ?? providers[0] ?? null;
+  const effectiveDefaultId =
+    isDefault && activeProvider
+      ? activeProvider.provider_id
+      : data?.default_provider_id || providers[0]?.provider_id || 'deepseek';
+
+  const wasOpenRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    if (open && !wasOpenRef.current && data) {
+      const defId = data.default_provider_id || providers[0]?.provider_id || 'deepseek';
+      setSelectedId(defId);
+      setRoleOverrides({ ...(data.role_overrides ?? {}) });
+      setFallbackOrder([...(data.fallback_order ?? [])]);
+      setTokenBudget(String(data.token_budget_per_run ?? 60000));
+      setFeedback(null);
+    }
+    wasOpenRef.current = open;
+  }, [open, data]);
 
   useEffect(() => {
     if (!open || !data) return;
-    const defId = data.default_provider_id || providers[0]?.provider_id || 'deepseek';
-    setSelectedId(defId);
     setRoleOverrides({ ...(data.role_overrides ?? {}) });
-    setFeedback(null);
-  }, [open, data]);
+    setFallbackOrder([...(data.fallback_order ?? [])]);
+    setTokenBudget(String(data.token_budget_per_run ?? 60000));
+  }, [data?.updated_at]);
 
   useEffect(() => {
     if (!activeProvider) return;
@@ -227,11 +250,37 @@ export const ProviderConfigModal: React.FC<ProviderConfigModalProps> = ({
     setIsDefault(data?.default_provider_id === activeProvider.provider_id);
   }, [activeProvider?.provider_id, data?.default_provider_id]);
 
-  const handleSave = async (revokeKey = false) => {
+  const toggleFallbackProvider = (pid: string) => {
+    setFallbackOrder((prev) =>
+      prev.includes(pid) ? prev.filter((x) => x !== pid) : [...prev, pid]
+    );
+  };
+
+  const handleSave = async (revokeKey = false, resetCircuit = false) => {
     if (!activeProvider) return;
     setSaving(true);
     setFeedback(null);
     try {
+      // Normalize role_overrides to structured { provider_id, model } objects
+      const normalizedOverrides: Record<string, RoleOverrideValue> = {};
+      for (const r of ROLE_LABELS) {
+        const cur = roleOverrides[r.key];
+        const pid = typeof cur === 'string' ? cur : cur?.provider_id || '';
+        if (pid) {
+          const pItem = providers.find((x) => x.provider_id === pid);
+          const ovModel =
+            (typeof cur === 'object' && cur?.model) ||
+            (pid === activeProvider.provider_id ? model.trim() : pItem?.model) ||
+            '';
+          normalizedOverrides[r.key] = { provider_id: pid, model: ovModel };
+        } else {
+          normalizedOverrides[r.key] = null;
+        }
+      }
+
+      const cleanedFallback = fallbackOrder.filter((pid) => pid !== effectiveDefaultId);
+      const parsedBudget = Math.max(0, Math.floor(Number(tokenBudget) || 0));
+
       const updated = await saveProviders({
         default_provider_id: isDefault ? activeProvider.provider_id : data?.default_provider_id,
         provider_id: activeProvider.provider_id,
@@ -239,11 +288,19 @@ export const ProviderConfigModal: React.FC<ProviderConfigModalProps> = ({
         model: model.trim(),
         api_key: apiKeyInput.trim() || undefined,
         revoke_key: revokeKey,
-        role_overrides: roleOverrides,
+        role_overrides: normalizedOverrides,
+        fallback_order: cleanedFallback,
+        token_budget_per_run: parsedBudget,
+        reset_circuit: resetCircuit,
       });
       setApiKeyInput('');
       onUpdated(updated);
-      setFeedback({ ok: true, text: updated.message || '供应商配置已安全保存' });
+      setFeedback({
+        ok: true,
+        text: resetCircuit
+          ? '已解除熔断冷却并恢复线路调用'
+          : updated.message || '供应商与高可用网关配置已安全保存',
+      });
     } catch (err) {
       setFeedback({ ok: false, text: err instanceof Error ? err.message : '保存失败' });
     } finally {
@@ -262,10 +319,13 @@ export const ProviderConfigModal: React.FC<ProviderConfigModalProps> = ({
         model: model.trim(),
         api_key: apiKeyInput.trim() || undefined,
       });
+      // Refresh provider list so persisted status & last_probe_msg update immediately
+      const refreshed = await fetchProviders().catch(() => null);
+      if (refreshed) onUpdated(refreshed);
       setFeedback({
         ok: res.ok,
         text: res.ok
-          ? `连通探活通过（${res.latency_ms ?? 0} ms）`
+          ? `连通探活通过（延迟 ${res.latency_ms ?? 0} ms）`
           : res.message || '连通探活未通过',
       });
     } catch (err) {
@@ -282,15 +342,33 @@ export const ProviderConfigModal: React.FC<ProviderConfigModalProps> = ({
       titleId="provider-dialog-title"
       title="多供应商模型路由与脱敏凭据配置"
       icon={<KeyRound className="h-4 w-4 text-[#93C5FD]" strokeWidth={2} />}
-      widthClass="w-[min(780px,calc(100vw-48px))]"
+      widthClass="w-[min(800px,calc(100vw-48px))]"
     >
-      <div className="grid grid-cols-[220px_1fr] gap-4">
-        {/* Left Provider List */}
+      <div className="grid grid-cols-[232px_1fr] gap-4">
         <div className="space-y-1.5">
           <div className="mb-1 text-[11px] font-semibold text-[#627084]">兼容供应商预设</div>
           {providers.map((p) => {
             const sel = p.provider_id === activeProvider?.provider_id;
             const isDef = data?.default_provider_id === p.provider_id;
+            const statusZh = p.circuit_open
+              ? `熔断 ${p.circuit_remaining_s ?? 0}s`
+              : p.status === 'VERIFIED' || p.status === 'READY'
+              ? '已连通'
+              : p.status === 'DEGRADED' || p.status === 'ERROR'
+              ? '异常降级'
+              : p.configured
+              ? '已配置'
+              : '未配置';
+            const statusCls = p.circuit_open
+              ? 'bg-[#D4963A]/22 text-[#FCD34D]'
+              : p.status === 'VERIFIED' || p.status === 'READY'
+              ? 'bg-[#3E9B76]/22 text-[#86EFAC]'
+              : p.status === 'DEGRADED' || p.status === 'ERROR'
+              ? 'bg-[#E5484D]/22 text-[#FCA5A5]'
+              : p.configured
+              ? 'bg-[#3B82F6]/20 text-[#BFDBFE]'
+              : 'bg-white/[0.06] text-[#98A4B5]';
+
             return (
               <button
                 key={p.provider_id}
@@ -310,14 +388,8 @@ export const ProviderConfigModal: React.FC<ProviderConfigModalProps> = ({
                         默认
                       </span>
                     )}
-                    <span
-                      className={`rounded px-1.5 py-0.5 text-[9.5px] ${
-                        p.configured
-                          ? 'bg-[#3E9B76]/20 text-[#86EFAC]'
-                          : 'bg-white/[0.06] text-[#98A4B5]'
-                      }`}
-                    >
-                      {p.configured ? '已配置' : '未配置'}
+                    <span className={`rounded px-1.5 py-0.5 text-[9.5px] ${statusCls}`}>
+                      {statusZh}
                     </span>
                   </div>
                 </div>
@@ -325,12 +397,14 @@ export const ProviderConfigModal: React.FC<ProviderConfigModalProps> = ({
                   {p.model}
                   {p.key_masked ? ` · ${p.key_masked}` : p.requires_key ? '' : ' · 免密钥'}
                 </div>
+                {p.last_probe_msg && (
+                  <div className="truncate text-[10px] text-[#627084]">{p.last_probe_msg}</div>
+                )}
               </button>
             );
           })}
         </div>
 
-        {/* Right Form */}
         {activeProvider && (
           <div className="space-y-3">
             <div className="flex items-center justify-between">
@@ -399,7 +473,6 @@ export const ProviderConfigModal: React.FC<ProviderConfigModalProps> = ({
               </div>
             )}
 
-            {/* Per-Role Routing */}
             <div className="border-t border-white/[0.07] pt-2.5">
               <div className="mb-2 text-[11.5px] font-medium text-[#98A4B5]">
                 分角色路由覆盖（留空继承全局默认）
@@ -413,13 +486,17 @@ export const ProviderConfigModal: React.FC<ProviderConfigModalProps> = ({
                       <span className="text-[12px] text-[#98A4B5]">{r.label}</span>
                       <select
                         value={val}
-                        onChange={(e) =>
+                        onChange={(e) => {
+                          const nextPid = e.target.value;
+                          const matched = providers.find((x) => x.provider_id === nextPid);
                           setRoleOverrides((prev) => ({
                             ...prev,
-                            [r.key]: e.target.value || null,
-                          }))
-                        }
-                        className="h-7 w-[220px] rounded-[6px] border border-white/[0.085] bg-[#06080C]/75 px-2 text-[11.5px] text-[#F1F4F8]"
+                            [r.key]: nextPid
+                              ? { provider_id: nextPid, model: matched?.model || '' }
+                              : null,
+                          }));
+                        }}
+                        className="h-7 w-[240px] rounded-[6px] border border-white/[0.085] bg-[#06080C]/75 px-2 text-[11.5px] text-[#F1F4F8]"
                       >
                         <option value="" className="bg-[#10151E]">
                           跟随全局默认
@@ -433,6 +510,87 @@ export const ProviderConfigModal: React.FC<ProviderConfigModalProps> = ({
                     </div>
                   );
                 })}
+              </div>
+            </div>
+
+            <div className="border-t border-white/[0.07] pt-2.5">
+              <div className="mb-2 flex items-center justify-between">
+                <span className="text-[11.5px] font-medium text-[#98A4B5]">
+                  高可用网关容灾与令牌预算
+                </span>
+                <span className="text-[10.5px] text-[#627084]">主线路连续失败 3 次自动熔断 60 秒</span>
+              </div>
+
+              <div className="space-y-2 rounded-[8px] border border-white/[0.07] bg-white/[0.02] p-2.5">
+                <div>
+                  <div className="mb-1.5 text-[11px] text-[#98A4B5]">
+                    备选故障切换顺序（按点击顺序自动接管）
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {providers
+                      .filter((p) => p.provider_id !== effectiveDefaultId)
+                      .map((p) => {
+                        const orderIdx = fallbackOrder.indexOf(p.provider_id);
+                        const active = orderIdx >= 0;
+                        return (
+                          <button
+                            key={p.provider_id}
+                            type="button"
+                            data-fallback-provider={p.provider_id}
+                            aria-pressed={active}
+                            onClick={() => toggleFallbackProvider(p.provider_id)}
+                            className={`press-btn inline-flex h-6 items-center gap-1 rounded-[5px] border px-2 text-[11px] ${
+                              active
+                                ? 'border-[#3B82F6]/55 bg-[#3B82F6]/20 text-[#DBEAFE]'
+                                : 'border-white/[0.08] bg-[#06080C]/70 text-[#98A4B5] hover:text-[#F1F4F8]'
+                            }`}
+                          >
+                            {active && (
+                              <span className="mono font-semibold text-[#93C5FD]">
+                                {orderIdx + 1}.
+                              </span>
+                            )}
+                            <span>{p.name}</span>
+                          </button>
+                        );
+                      })}
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between gap-3 border-t border-white/[0.06] pt-2">
+                  <label
+                    htmlFor="input-token-budget"
+                    className="text-[11.5px] text-[#98A4B5]"
+                  >
+                    单次运行令牌预算上限（0 表示不限）
+                  </label>
+                  <input
+                    id="input-token-budget"
+                    type="number"
+                    min="0"
+                    step="5000"
+                    value={tokenBudget}
+                    onChange={(e) => setTokenBudget(e.target.value)}
+                    className="mono h-7 w-[124px] rounded-[6px] border border-white/[0.09] bg-[#06080C]/80 px-2 text-right text-[11.5px] text-[#F1F4F8]"
+                  />
+                </div>
+
+                {activeProvider.circuit_open && (
+                  <div className="flex items-center justify-between gap-2 rounded-[6px] border border-[#D4963A]/40 bg-[#D4963A]/12 px-2.5 py-1.5 text-[11px] text-[#FDE68A]">
+                    <span>
+                      当前线路熔断冷却中（剩余 {activeProvider.circuit_remaining_s ?? 0} 秒）
+                    </span>
+                    <button
+                      id="btn-reset-circuit"
+                      type="button"
+                      disabled={saving}
+                      onClick={() => void handleSave(false, true)}
+                      className="press-btn rounded bg-[#D4963A]/25 px-2 py-0.5 text-[11px] font-medium text-[#FEF3C7] hover:bg-[#D4963A]/40"
+                    >
+                      解除熔断冷却
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
 
@@ -507,6 +665,7 @@ export const CodeDiffModal: React.FC<CodeDiffModalProps> = ({ open, diffData, on
   const activeRev = revisions.find((r) => r.round === selectedRound) ?? revisions[0] ?? null;
   const diffLines = (activeRev?.diff_from_prev || '').split('\n').filter((l) => l.length > 0);
   const codeLines = (activeRev?.code_text || '').split('\n');
+  const astErrors = activeRev?.ast_errors ?? [];
 
   return (
     <NativeObsidianDialog
@@ -517,94 +676,120 @@ export const CodeDiffModal: React.FC<CodeDiffModalProps> = ({ open, diffData, on
       icon={<GitCompare className="h-4 w-4 text-[#93C5FD]" strokeWidth={2} />}
       widthClass="w-[min(920px,calc(100vw-48px))]"
     >
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-        <div className="inline-flex items-center gap-1.5">
-          {revisions.map((rev) => (
-            <button
-              key={rev.round}
-              type="button"
-              onClick={() => setSelectedRound(rev.round)}
-              className={`press-btn mono h-7 rounded-[6px] border px-2.5 text-[11.5px] ${
-                rev.round === activeRev?.round
-                  ? 'border-[#3B82F6]/50 bg-[#3B82F6] text-white'
-                  : 'border-white/[0.085] bg-white/[0.04] text-[#98A4B5] hover:text-[#F1F4F8]'
-              }`}
-            >
-              第 {rev.round} 轮 ({rev.line_count} 行)
-            </button>
-          ))}
+      {revisions.length === 0 ? (
+        <div className="py-10 text-center text-[13px] text-[#98A4B5]">
+          本次运行尚未生成可执行计算脚本（可能在前置规则或数据入检阶段已被安全拦截）。
         </div>
+      ) : (
+        <>
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div className="inline-flex items-center gap-1.5">
+              {revisions.map((rev) => (
+                <button
+                  key={rev.round}
+                  type="button"
+                  onClick={() => setSelectedRound(rev.round)}
+                  className={`press-btn mono h-7 rounded-[6px] border px-2.5 text-[11.5px] ${
+                    rev.round === activeRev?.round
+                      ? 'border-[#3B82F6]/50 bg-[#3B82F6] text-white'
+                      : 'border-white/[0.085] bg-white/[0.04] text-[#98A4B5] hover:text-[#F1F4F8]'
+                  }`}
+                >
+                  第 {rev.round} 轮 ({rev.line_count} 行)
+                </button>
+              ))}
+            </div>
 
-        {activeRev && (
-          <div className="mono text-[11.5px] text-[#98A4B5]">
-            安全门禁：{activeRev.ast_passed ? '通过' : '拦截'} · 退出码：{activeRev.exit_code ?? 0} · 耗时：
-            {activeRev.exec_ms ?? 0} ms
-          </div>
-        )}
-      </div>
-
-      {reviews.map((rev) => (
-        <div
-          key={`${rev.round}-${rev.error_code}`}
-          className="mb-3 rounded-[8px] border border-[#DF6B3B]/35 bg-[#DF6B3B]/10 px-3 py-2.5"
-        >
-          <div className="text-[12.5px] font-semibold text-[#FDBA74]">
-            第 {rev.round} 轮归因驳回 · {rev.error_code} · 退回目标：
-            {AGENT_TARGET_ZH[rev.target_agent] ?? rev.target_agent}
-          </div>
-          <div className="mt-1 text-[12px] text-[#98A4B5]">根因：{rev.root_cause}</div>
-          <div className="mt-0.5 text-[12px] text-[#CBD5E1]">修复指令：{rev.fix_instructions}</div>
-        </div>
-      ))}
-
-      <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
-        <div>
-          <div className="mb-1.5 text-[11.5px] text-[#627084]">相对上一轮红绿差异</div>
-          <div className="scroller max-h-[340px] overflow-auto rounded-[8px] border border-white/[0.08] bg-[#05070B]/90 p-2.5 font-mono text-[11px] leading-[1.6]">
-            {diffLines.length === 0 ? (
-              <div className="text-[#627084]">本轮为初始生成版本，无上一轮差异。</div>
-            ) : (
-              diffLines.map((line, i) => {
-                const isAdd = line.startsWith('+') && !line.startsWith('+++');
-                const isDel = line.startsWith('-') && !line.startsWith('---');
-                return (
-                  <div
-                    key={i}
-                    className={`whitespace-pre px-1.5 ${
-                      isAdd
-                        ? 'bg-[#3E9B76]/20 text-[#BBF7D0]'
-                        : isDel
-                        ? 'bg-[#E5484D]/20 text-[#FECACA]'
-                        : 'text-[#98A4B5]'
-                    }`}
-                  >
-                    {line}
-                  </div>
-                );
-              })
+            {activeRev && (
+              <div className="mono text-[11.5px] text-[#98A4B5]">
+                安全门禁：{activeRev.ast_passed ? '通过' : '拦截'} · 退出状态：
+                {activeRev.exit_code == null ? '未执行' : activeRev.exit_code} · 耗时：
+                {activeRev.exec_ms ?? 0} ms
+              </div>
             )}
           </div>
-        </div>
 
-        <div>
-          <div className="mb-1.5 text-[11.5px] text-[#627084]">
-            第 {activeRev?.round ?? 1} 轮完整计算脚本（calc_agent.py）
-          </div>
-          <div className="scroller max-h-[340px] overflow-auto rounded-[8px] border border-white/[0.08] bg-[#05070B]/90 p-2.5 font-mono text-[11px] leading-[1.6] text-[#CBD5E1]">
-            {codeLines.map((line, i) => (
-              <div
-                key={i}
-                className={`flex gap-2.5 whitespace-pre ${
-                  line.includes('@rule[') ? 'bg-[#3B82F6]/15 text-[#93C5FD]' : ''
-                }`}
-              >
-                <span className="min-w-[26px] select-none text-right text-[#627084]">{i + 1}</span>
-                <span>{line}</span>
+          {astErrors.length > 0 && (
+            <div className="mb-3 rounded-[8px] border border-[#E5484D]/40 bg-[#E5484D]/10 px-3 py-2 text-[11.5px] text-[#FECACA]">
+              <div className="font-semibold">静态安全门禁拦截明细：</div>
+              <ul className="mt-1 list-disc space-y-0.5 pl-4">
+                {astErrors.map((err, i) => (
+                  <li key={i}>
+                    {typeof err === 'string'
+                      ? err
+                      : `${err.line ? `第 ${err.line} 行 · ` : ''}${err.message || err.kind || '非法语句'}`}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {reviews.map((rev) => (
+            <div
+              key={`${rev.round}-${rev.error_code}`}
+              className="mb-3 rounded-[8px] border border-[#DF6B3B]/35 bg-[#DF6B3B]/10 px-3 py-2.5"
+            >
+              <div className="text-[12.5px] font-semibold text-[#FDBA74]">
+                第 {rev.round} 轮归因驳回 · {rev.error_code} · 退回目标：
+                {AGENT_TARGET_ZH[rev.target_agent] ?? rev.target_agent}
               </div>
-            ))}
+              <div className="mt-1 text-[12px] text-[#CBD5E1]">根因：{rev.root_cause}</div>
+              <div className="mt-0.5 text-[12px] text-[#98A4B5]">修复指令：{rev.fix_instructions}</div>
+            </div>
+          ))}
+
+          <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
+            <div>
+              <div className="mb-1.5 text-[11.5px] text-[#627084]">相对上一轮红绿差异</div>
+              <div className="scroller max-h-[340px] overflow-auto rounded-[8px] border border-white/[0.08] bg-[#05070B]/90 p-2.5 font-mono text-[11px] leading-[1.6]">
+                {diffLines.length === 0 ? (
+                  <div className="text-[#627084]">本轮为初始生成版本，无上一轮差异。</div>
+                ) : (
+                  diffLines.map((line, i) => {
+                    const isAdd = line.startsWith('+') && !line.startsWith('+++');
+                    const isDel = line.startsWith('-') && !line.startsWith('---');
+                    return (
+                      <div
+                        key={i}
+                        className={`whitespace-pre px-1.5 ${
+                          isAdd
+                            ? 'bg-[#3E9B76]/20 text-[#BBF7D0]'
+                            : isDel
+                            ? 'bg-[#E5484D]/20 text-[#FECACA]'
+                            : 'text-[#98A4B5]'
+                        }`}
+                      >
+                        {line}
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+
+            <div>
+              <div className="mb-1.5 text-[11.5px] text-[#627084]">
+                第 {activeRev?.round ?? 1} 轮完整计算脚本（calc_agent.py）
+              </div>
+              <div className="scroller max-h-[340px] overflow-auto rounded-[8px] border border-white/[0.08] bg-[#05070B]/90 p-2.5 font-mono text-[11px] leading-[1.6] text-[#CBD5E1]">
+                {codeLines.map((line, i) => (
+                  <div
+                    key={i}
+                    className={`flex gap-2.5 whitespace-pre ${
+                      line.includes('@rule[') ? 'bg-[#3B82F6]/15 text-[#93C5FD]' : ''
+                    }`}
+                  >
+                    <span className="min-w-[26px] select-none text-right text-[#627084]">
+                      {i + 1}
+                    </span>
+                    <span>{line}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
           </div>
-        </div>
-      </div>
+        </>
+      )}
     </NativeObsidianDialog>
   );
 };
@@ -615,10 +800,16 @@ export const CodeDiffModal: React.FC<CodeDiffModalProps> = ({ open, diffData, on
 export interface CompareRunsModalProps {
   open: boolean;
   data: CompareRunsResponse | null;
+  error: string | null;
   onClose: () => void;
 }
 
-export const CompareRunsModal: React.FC<CompareRunsModalProps> = ({ open, data, onClose }) => {
+export const CompareRunsModal: React.FC<CompareRunsModalProps> = ({
+  open,
+  data,
+  error,
+  onClose,
+}) => {
   return (
     <NativeObsidianDialog
       open={open}
@@ -628,7 +819,15 @@ export const CompareRunsModal: React.FC<CompareRunsModalProps> = ({ open, data, 
       icon={<GitCompareArrows className="h-4 w-4 text-[#93C5FD]" strokeWidth={2} />}
       widthClass="w-[min(760px,calc(100vw-48px))]"
     >
-      {!data ? (
+      {error ? (
+        <div className="rounded-[9px] border border-[#E5484D]/45 bg-[#E5484D]/12 p-4 text-[12.5px] text-[#FECACA]">
+          <div className="flex items-center gap-2 font-semibold">
+            <AlertTriangle className="h-4 w-4 shrink-0" />
+            <span>无法完成对比</span>
+          </div>
+          <p className="mt-1 text-[12px] text-[#FCA5A5]">{error}</p>
+        </div>
+      ) : !data ? (
         <div className="py-8 text-center text-[13px] text-[#98A4B5]">正在读取双运行对比结果...</div>
       ) : (
         <div className="space-y-3.5">
@@ -718,11 +917,20 @@ export const CompareRunsModal: React.FC<CompareRunsModalProps> = ({ open, data, 
 export interface RulesModalProps {
   open: boolean;
   rules: RulesResponse | null;
+  onSwitchVersion?: (version: string) => void;
   onClose: () => void;
 }
 
-export const RulesModal: React.FC<RulesModalProps> = ({ open, rules, onClose }) => {
+export const RulesModal: React.FC<RulesModalProps> = ({
+  open,
+  rules,
+  onSwitchVersion,
+  onClose,
+}) => {
   const clauseList = Object.entries(rules?.clauses ?? {});
+  const redlineItems = Object.entries(rules?.redlines_5012?.items ?? {});
+  const defectTables = Object.entries(rules?.defect_tables ?? {});
+
   return (
     <NativeObsidianDialog
       open={open}
@@ -730,30 +938,245 @@ export const RulesModal: React.FC<RulesModalProps> = ({ open, rules, onClose }) 
       titleId="rules-dialog-title"
       title={`国家标准规则快照 · ${rules?.title || 'T/CECS 788-2020'}`}
       icon={<BookOpen className="h-4 w-4 text-[#93C5FD]" strokeWidth={2} />}
-      widthClass="w-[min(800px,calc(100vw-48px))]"
+      widthClass="w-[min(840px,calc(100vw-48px))]"
     >
       {!rules ? (
         <div className="py-8 text-center text-[13px] text-[#98A4B5]">正在加载规范条文...</div>
       ) : (
-        <div className="space-y-3">
-          <div className="mono rounded-[8px] border border-white/[0.08] bg-white/[0.025] px-3 py-2 text-[11.5px] text-[#98A4B5]">
-            规则版本：{rules.version} · 来源：{rules.source}
-          </div>
-          <div className="space-y-2">
-            {clauseList.map(([id, item]) => (
-              <div
-                key={id}
-                className="rounded-[8px] border border-white/[0.07] bg-white/[0.02] p-3"
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-[8px] border border-white/[0.08] bg-white/[0.025] px-3 py-2 text-[11.5px] text-[#98A4B5]">
+            <span className="mono">
+              当前版本：{rules.version} · 来源：{rules.source}
+            </span>
+            {rules.versions && rules.versions.length > 1 && onSwitchVersion && (
+              <select
+                value={rules.version}
+                onChange={(e) => onSwitchVersion(e.target.value)}
+                aria-label="切换规则快照版本"
+                className="mono h-7 rounded-[6px] border border-white/10 bg-[#06080C] px-2 text-[11px] text-[#F1F4F8]"
               >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[12.5px] font-semibold text-[#F1F4F8]">{item.title}</span>
-                  <span className="mono shrink-0 rounded bg-white/[0.06] px-1.5 py-0.5 text-[10.5px] text-[#93C5FD]">
-                    {id} · {item.page}
-                  </span>
-                </div>
-                <p className="mt-1.5 text-[12px] leading-relaxed text-[#98A4B5]">{item.excerpt}</p>
+                {rules.versions.map((v) => (
+                  <option key={v} value={v} className="bg-[#10151E]">
+                    {v}
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
+
+          {redlineItems.length > 0 && (
+            <div>
+              <div className="mb-1.5 inline-flex items-center gap-1.5 text-[12px] font-semibold text-[#FECACA]">
+                <ShieldAlert className="h-3.5 w-3.5 text-[#F87171]" />
+                <span>第 5.0.12 条六类安全红线一票否决（命中即强制 ≥4 级）</span>
               </div>
-            ))}
+              <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                {redlineItems.map(([code, desc]) => (
+                  <div
+                    key={code}
+                    className="rounded-[7px] border border-[#E5484D]/25 bg-[#E5484D]/[0.07] px-2.5 py-2 text-[11.5px] text-[#CBD5E1]"
+                  >
+                    <span className="mono mr-1.5 font-semibold text-[#FCA5A5]">{code}</span>
+                    <span>{String(desc)}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {defectTables.length > 0 && (
+            <div>
+              <div className="mb-1.5 text-[12px] font-semibold text-[#F1F4F8]">
+                核心结构病害分级阈值摘要
+              </div>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                {defectTables.slice(0, 6).map(([key, tbl]) => (
+                  <div
+                    key={key}
+                    className="rounded-[7px] border border-white/[0.07] bg-white/[0.02] p-2.5 text-[11px]"
+                  >
+                    <div className="flex items-center justify-between text-[#F1F4F8]">
+                      <span className="font-semibold">{DEFECT_TYPE_LABELS[key] || key}</span>
+                      <span className="mono text-[#93C5FD]">
+                        {tbl.rule_id}（{tbl.unit}）
+                      </span>
+                    </div>
+                    <div className="mono mt-1 flex flex-wrap gap-1 text-[10.5px] text-[#98A4B5]">
+                      {tbl.intervals.map((iv) => (
+                        <span key={iv.grade} className="rounded bg-white/[0.05] px-1.5 py-0.5">
+                          {iv.grade}级:{iv.min}~{iv.max == null ? '∞' : iv.max}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div>
+            <div className="mb-1.5 text-[12px] font-semibold text-[#F1F4F8]">
+              核心标准条文库（{clauseList.length} 条）
+            </div>
+            <div className="space-y-2">
+              {clauseList.map(([id, item]) => (
+                <div
+                  key={id}
+                  className="rounded-[8px] border border-white/[0.07] bg-white/[0.02] p-3"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[12.5px] font-semibold text-[#F1F4F8]">{item.title}</span>
+                    <span className="mono shrink-0 rounded bg-white/[0.06] px-1.5 py-0.5 text-[10.5px] text-[#93C5FD]">
+                      {id} · {item.page}
+                    </span>
+                  </div>
+                  <p className="mt-1.5 text-[12px] leading-relaxed text-[#98A4B5]">{item.excerpt}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+    </NativeObsidianDialog>
+  );
+};
+
+/* =====================================================================
+ * 5. 3-Run Deterministic Stability Benchmark Modal
+ * ===================================================================== */
+export interface StabilityBenchmarkModalProps {
+  open: boolean;
+  loading: boolean;
+  data: StabilityBenchmarkResponse | null;
+  error: string | null;
+  onClose: () => void;
+}
+
+export const StabilityBenchmarkModal: React.FC<StabilityBenchmarkModalProps> = ({
+  open,
+  loading,
+  data,
+  error,
+  onClose,
+}) => {
+  return (
+    <NativeObsidianDialog
+      open={open}
+      onClose={onClose}
+      titleId="stability-dialog-title"
+      title="多轮确定性零漂移稳定性压测"
+      icon={<ShieldCheck className="h-4 w-4 text-[#86EFAC]" strokeWidth={2} />}
+      widthClass="w-[min(820px,calc(100vw-48px))]"
+    >
+      {loading ? (
+        <div className="flex flex-col items-center justify-center gap-3 py-12 text-center">
+          <RefreshCw className="h-6 w-6 animate-spin text-[#60A5FA]" strokeWidth={2} />
+          <div className="text-[13px] font-medium text-[#F1F4F8]">
+            正在同输入连续执行 3 轮确定性诊断与全环指纹比对...
+          </div>
+          <div className="text-[11.5px] text-[#98A4B5]">
+            依次完成独立沙箱验算、跨体系交叉计算及逐环结果一致性校验
+          </div>
+        </div>
+      ) : error ? (
+        <div className="rounded-[9px] border border-[#E5484D]/45 bg-[#E5484D]/12 p-4 text-[12.5px] text-[#FECACA]">
+          <div className="flex items-center gap-2 font-semibold">
+            <AlertTriangle className="h-4 w-4 shrink-0" />
+            <span>稳定性压测未能完成</span>
+          </div>
+          <p className="mt-1 text-[12px] text-[#FCA5A5]">{error}</p>
+        </div>
+      ) : !data ? (
+        <div className="py-10 text-center text-[13px] text-[#98A4B5]">
+          点击历史归档面板中的「3 轮压测」发起同输入确定性零漂移实测。
+        </div>
+      ) : (
+        <div className="space-y-3.5">
+          {/* Verdict Banner */}
+          <div
+            className={`flex flex-wrap items-center justify-between gap-2 rounded-[8px] border px-3.5 py-2.5 text-[12.5px] ${
+              data.all_identical
+                ? 'border-[#3E9B76]/45 bg-[#3E9B76]/14 text-[#86EFAC]'
+                : 'border-[#DF6B3B]/45 bg-[#DF6B3B]/14 text-[#FDBA74]'
+            }`}
+          >
+            <span className="inline-flex items-center gap-1.5 font-semibold">
+              <CheckCircle2 className="h-4 w-4 shrink-0" strokeWidth={2} />
+              <span>
+                {data.all_identical
+                  ? `连续 ${data.repeats} 轮输出 100% 比特级一致 · 逐环最大偏差 0 项`
+                  : `发现 ${data.max_ring_mismatch} 处环级偏差`}
+              </span>
+            </span>
+            <span className="mono text-[11px]">
+              唯一输出指纹 {data.unique_hash_count} 个 · 总耗时 {data.total_duration_s.toFixed(2)}s
+            </span>
+          </div>
+
+          {/* Academic Paper Benchmark Contrast */}
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="rounded-[8px] border border-[#D4963A]/35 bg-[#D4963A]/[0.08] p-3">
+              <div className="text-[11.5px] font-semibold text-[#FDE68A]">
+                基线对照 · {data.benchmark_reference.paper}
+              </div>
+              <p className="mt-1 text-[11.5px] leading-relaxed text-[#CBD5E1]">
+                {data.benchmark_reference.baseline_finding}
+              </p>
+            </div>
+            <div className="rounded-[8px] border border-[#3E9B76]/40 bg-[#3E9B76]/[0.09] p-3">
+              <div className="text-[11.5px] font-semibold text-[#86EFAC]">
+                TunnelCrew 工程实测 · {data.dataset_name}
+              </div>
+              <p className="mt-1 text-[11.5px] leading-relaxed text-[#E2E8F0]">
+                {data.benchmark_reference.tunnelcrew_finding}
+              </p>
+            </div>
+          </div>
+
+          {/* Trial Table */}
+          <div className="overflow-x-auto rounded-[8px] border border-white/[0.08]">
+            <table className="w-full border-collapse text-left text-[11.5px]">
+              <thead>
+                <tr className="border-b border-white/[0.08] bg-white/[0.03] text-[#98A4B5]">
+                  <th className="px-3 py-2 font-medium">压测轮次</th>
+                  <th className="px-3 py-2 font-medium">综合等级</th>
+                  <th className="px-3 py-2 font-medium">TSI 指数</th>
+                  <th className="px-3 py-2 font-medium">云-Copula</th>
+                  <th className="px-3 py-2 font-medium">耗时</th>
+                  <th className="px-3 py-2 font-medium">输出指纹（SHA-256）</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.runs.map((row) => {
+                  const cleanCloud = row.cloud_copula_level
+                    ? `${String(row.cloud_copula_level).replace(/级$/g, '').trim()} 级`
+                    : '—';
+                  return (
+                    <tr
+                      key={row.run_id}
+                      className="border-b border-white/[0.05] last:border-b-0"
+                    >
+                      <td className="mono px-3 py-2 font-semibold text-[#F1F4F8]">
+                        第 {row.trial} 轮
+                      </td>
+                      <td className="mono px-3 py-2 text-[#FF6B72]">
+                        {row.interval_level != null ? `${row.interval_level} 级` : '—'}
+                      </td>
+                      <td className="mono px-3 py-2 text-[#CBD5E1]">
+                        {row.tsi != null ? row.tsi.toFixed(2) : '—'}
+                      </td>
+                      <td className="px-3 py-2 text-[#F08A58]">{cleanCloud}</td>
+                      <td className="mono px-3 py-2 text-[#98A4B5]">
+                        {row.duration_s.toFixed(2)}s
+                      </td>
+                      <td className="mono px-3 py-2 text-[11px] text-[#86EFAC]">
+                        {row.result_sha256 ? row.result_sha256.slice(0, 16) : '—'}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
           </div>
         </div>
       )}

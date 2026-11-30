@@ -146,6 +146,10 @@ def build_trace_index(
     anchor_sec = _find_anchor(anchors, ["T/CECS788-5.0.9", "T/CECS788-5.0.10"], code_text)
     cinfo_sec = _clause_info(rules, "T/CECS788-5.0.9")
     grade_5_secs: list[dict[str, Any]] = []
+    geom = rules.get("geometry_defaults") or {}
+    outer_d = float(result.get("outer_diameter_mm") or geom.get("outer_diameter_mm", 6200.0))
+    ring_w = float(result.get("ring_width_mm") or geom.get("ring_width_mm", 1200.0))
+    merge_rings = int(outer_d // max(ring_w, 1.0))
     for sec in result.get("countermeasure_sections") or []:
         sr, er, gr = int(sec["start_ring"]), int(sec["end_ring"]), int(sec["grade"])
         if gr == 5:
@@ -161,7 +165,7 @@ def build_trace_index(
             "end_ring": er,
             "label": f"{sr}~{er} 环对策区段（{gr} 级）",
             "value": f"{gr} 级 · {sec['ring_count']} 环",
-            "formula": f"按 1 倍洞径（6200mm/1200mm=5 环）同级合并并向两端延伸 2 环 → {sr}~{er} 环（{sec.get('maintenance_action', '')}）",
+            "formula": f"按 1 倍洞径（{outer_d:g}mm/{ring_w:g}mm={merge_rings} 环）同级合并并向两端延伸 2 环 → {sr}~{er} 环（{sec.get('maintenance_action', '')}）",
             **cinfo_sec,
             "code_start_line": anchor_sec["start_line"],
             "code_end_line": anchor_sec["end_line"],

@@ -5,7 +5,7 @@
 | 项目 | 内容 |
 |---|---|
 | 产品名称 | TunnelCrew · 盾构隧道确定性多 Agent 健康诊断与数字孪生工作台 |
-| 文档版本 | v2.1（2026-11-30 · 已确认设计定调与 1 屏入口封面动线） |
+| 文档版本 | v3.0（2026-11-30 · 完成对抗性红队审计修复、多层沙箱加固、真多智能体自主编码、OpenCV 精度升级与竞赛级引导式工作台重构） |
 | 工程路径 | `/Users/qingchen/Downloads/隧检/tunnelcrew/`（独立新建，不修改既有 `tunnel_agent/`） |
 | 交付形态 | 本地桌面端全中文 Web 应用（≥1280px，1 屏极简封面入口 + 单页三维工作台）+ 本地 Python 确定性服务 + SQLite 审计库 |
 | 目标工期 | 1 天（分 4 阶段完成 100% 工程化交付） |
@@ -583,11 +583,11 @@ sequenceDiagram
 1. **单任务串行锁**：编排器持有进程级运行锁，当前存在非终态 `run` 时，新的 `POST /api/runs` 请求直接返回 HTTP 409 中文提示，前端按钮置灰防重复提交。
 2. **PLANNING（Planner Agent）**：接收数据列统计、环号范围、接缝类型、规则版本号，输出严格 JSON `{tasks: [{id, title, method, rule_refs}], applicable_methods: [], warnings: []}`，硬约束 `1 ≤ len(tasks) ≤ 4`；Schema 校验失败时携带校验错误信息自动重试 `1` 次，仍失败直接转 `FAILED`。
 3. **GENERATING（Coder Agent）**：根据计划、规则表与 `tunnel_sdk` 接口说明，动态生成 `80~150` 行独立可运行脚本 `calc_agent.py`。硬性约定：① 只能从沙箱目录读取 `input.json` 与 `rules.json`，将结果写入同目录 `result.json`；② 每个核心判定块上方必须写规范注释 `# @rule[T/CECS788-5.0.4]` 等条款锚点，供 `tools/trace.py` 提取精确行号；③ 返工轮次（`round = 2, 3`）接收上一轮脚本与 Reviewer 定向修复指令，针对性修改缺陷行。
-4. **STATIC_CHECKING（AST 安全门禁）**：用 Python `ast` 模块解析源码，执行强制白名单策略：① 仅允许导入 `json, math, statistics, collections, itertools, pathlib, decimal, tunnel_sdk`；② 禁止出现 `os, sys, subprocess, socket, urllib, http, requests, shutil, ctypes, importlib, pickle` 以及 `eval, exec, compile, __import__, getattr` 动态逃逸调用；③ `open()` 仅允许读写当前工作目录相对文件名（禁止绝对路径与 `..`）。违规直接截断报 `E-301` 转 `ROUTING`。
+4. **STATIC_CHECKING（AST 静态门禁 + 运行时审计钩子）**：用 Python `ast` 模块解析源码，执行强制白名单策略：① 仅允许导入 `json, math, statistics, collections, itertools, decimal, tunnel_sdk`（**v3.0 已移除 `pathlib` 放行，文件读写统一走 `tunnel_sdk.load_json_file`/`save_json_file` 白名单封装**）；② 禁止出现 `os, sys, subprocess, socket, urllib, http, requests, shutil, ctypes, importlib, pickle` 以及 `eval, exec, compile, __import__, getattr` 与模块逃逸属性（如 `collections._sys`、`re.sys`、任意 `__*__` 双下划线访问）；③ `open()` 仅允许读写字面量白名单文件名 `input.json`/`rules.json`/`result.json`。违规直接截断报 `E-301` 转 `ROUTING`。
 5. **EXECUTING（受限子进程沙箱）**：
    - 每次轮次创建独立隔离目录 `data/runs/<run_id>/round_<r>/`，写入只读快照 `input.json` 与 `rules.json`；
-   - 通过独立子进程执行 `python3 -I calc_agent.py`（隔离用户站点包），硬超时 `20s`，设置进程内存上限 `512MB`（不支持 `RLIMIT_AS` 平台降级至 `RLIMIT_DATA` 并记录环境能力），环境变量仅保留白名单 `{PATH, PYTHONUTF8: "1", PYTHONIOENCODING: "utf-8", PYTHONPATH: <sdk_dir>}`，**彻底剥离一切 API Key 与宿主机凭据**；
-   - 禁止在计算逻辑中引入随机数或当前时间戳，保证确定性输出。
+   - 通过独立子进程执行 `python3 -I`，注入运行时 `sys.addaudithook` 钩子阻断任意进程派生/网络套接字/工作目录外文件读写，硬超时 `20s`，搭配父进程 `psutil` 512MB RSS 看门狗防止 macOS `mmap` 绕过 `RLIMIT_DATA`，环境变量仅保留白名单 `{PATH, PYTHONUTF8: "1", PYTHONIOENCODING: "utf-8", PYTHONPATH: <sdk_dir>}`，**彻底剥离一切 API Key 与宿主机凭据**，并对 `stderr` 执行宿主机路径脱敏；
+   - 交付阶段额外生成独立零依赖 `offline_bundle.zip`（内含 `calc_agent.py`、`tunnel_sdk.py`、`input.json`、`rules.json`、`verify_result.json` 与 `README.txt`），支持任意机器解压直接 `python3 calc_agent.py` 100% 脱机复现。
 
 ### 双层状态机与边界
 - **全局状态覆盖**：驱动 `PLANNING → GENERATING → STATIC_CHECKING → EXECUTING`。
@@ -899,8 +899,10 @@ erDiagram
 | `/api/runs/{id}/events` | `GET (SSE)` | 实时订阅统一事件信封流（支持 `Last-Event-ID` 断线续传） |
 | `/api/runs/{id}/trace` | `GET` | 获取报告数字与管片环的四级溯源映射表 |
 | `/api/runs/{id}/diff` | `GET` | 获取相邻轮次 `calc_agent.py` 的 unified diff 与审核归因记录 |
-| `/api/runs/{id}/artifacts/{name}` | `GET` | 白名单安全下载四类产物（`report.md / calc_agent.py / run.jsonl / verify_result.json`） |
+| `/api/runs/{id}/artifacts/{name}` | `GET` | 白名单安全下载五类产物（`report.md / calc_agent.py / run.jsonl / verify_result.json / offline_bundle.zip`） |
 | `/api/runs/{id}/replay` | `GET (SSE)` | 按历史 `events` 表回放指定运行（不调用外部模型） |
+| `/api/runs/stability-benchmark` | `POST` | v3.1 新增：对指定算例同输入连跑 3 轮确定性诊断，校对全环 SHA-256 比特级零漂移并输出与 *Nature Communications (2026) · DisasTeller* 的对照数据 |
+| `/api/methods/tsi-pls-refit` | `POST` | v3.1 新增：接收当前区间实测 TSR（1.0~5.0）作为第 41 组样本，实时执行 NIPALS PLS1 回归重拟合，返回 40 组 vs 41 组系数变化量、`R²` 与 `3.97 vs 2.43` 量纲换算勘误对照 |
 
 ### 统一 SSE 事件信封与中文文案模板
 

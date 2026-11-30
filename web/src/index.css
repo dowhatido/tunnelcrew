@@ -7,19 +7,19 @@
 
   --bg-canvas: #090b0f;
   --bg-canvas-elev: #0e1219;
-  --surface-glass: rgba(14, 18, 25, 0.78);
-  --surface-glass-strong: rgba(13, 17, 24, 0.92);
+  --surface-glass: rgba(14, 18, 25, 0.82);
+  --surface-glass-strong: rgba(13, 17, 24, 0.94);
   --surface-solid: #12161e;
   --surface-hover: rgba(255, 255, 255, 0.048);
   --surface-active: rgba(255, 255, 255, 0.085);
-  --surface-recessed: rgba(6, 8, 12, 0.64);
+  --surface-recessed: rgba(6, 8, 12, 0.68);
 
   --ink-primary: #f1f4f8;
   --ink-secondary: #98a4b5;
   --ink-muted: #627084;
 
   --hairline: rgba(255, 255, 255, 0.085);
-  --hairline-strong: rgba(255, 255, 255, 0.155);
+  --hairline-strong: rgba(255, 255, 255, 0.16);
   --shadow-float: 0 20px 48px rgba(2, 5, 11, 0.58), 0 1px 0 rgba(255, 255, 255, 0.045) inset;
 
   --accent: #3b82f6;
@@ -33,27 +33,15 @@
   --g3: #d4963a;
   --g4: #df6b3b;
   --g5: #e5484d;
-  --g5-soft: rgba(229, 72, 77, 0.14);
-  --g3-soft: rgba(212, 150, 58, 0.14);
-  --g1-soft: rgba(62, 155, 118, 0.14);
 
   --font-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
   --font-mono: ui-monospace, "SFMono-Regular", Menlo, Monaco, Consolas, monospace;
 
-  --r-panel: 12px;
-  --r-control: 8px;
-  --r-chip: 6px;
-  --r-pill: 9999px;
-
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
-  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
-  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
-
   --scrollbar-thumb: #3c4759;
   --scrollbar-track: transparent;
 }
 
-/* Global hidden safeguard (design-forge LAW §F) */
 [hidden] {
   display: none !important;
 }
@@ -88,7 +76,6 @@ body,
   font-variant-numeric: tabular-nums;
 }
 
-/* Modern Web Guidance: customize-scrollbar-color-and-thickness */
 .scroller {
   scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
   scrollbar-width: thin;
@@ -128,36 +115,35 @@ body,
   }
 }
 
-/* Full-bleed 3D stage background + grain + vignette */
 .stage-backdrop {
   background:
-    radial-gradient(ellipse 75% 65% at 54% 48%, rgba(28, 43, 68, 0.32) 0%, rgba(12, 16, 23, 0.14) 48%, rgba(7, 9, 13, 0.92) 100%),
+    radial-gradient(ellipse 75% 65% at 50% 48%, rgba(28, 43, 68, 0.30) 0%, rgba(12, 16, 23, 0.14) 48%, rgba(7, 9, 13, 0.94) 100%),
     var(--bg-canvas);
 }
 
 .grain-overlay {
-  position: fixed;
+  position: absolute;
   inset: 0;
   pointer-events: none;
   z-index: 2;
-  opacity: 0.032;
+  opacity: 0.028;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
 }
 
 .vignette-overlay {
-  position: fixed;
+  position: absolute;
   inset: 0;
   pointer-events: none;
   z-index: 3;
-  background: radial-gradient(ellipse 84% 80% at 50% 48%, transparent 55%, rgba(5, 7, 11, 0.72) 100%);
+  background: radial-gradient(ellipse 84% 80% at 50% 48%, transparent 55%, rgba(5, 7, 11, 0.70) 100%);
 }
 
-/* 3D-Projected OpenCV Defect Bounding Box Overlay */
+/* 3D-Projected Defect Bounding Box Overlay — strictly scoped to stage column */
 #opencv-hud-layer {
-  position: fixed;
+  position: absolute;
   inset: 0;
   pointer-events: none;
-  z-index: 4;
+  z-index: 6;
   overflow: hidden;
   transition: opacity 180ms var(--ease-out);
 }
@@ -175,25 +161,25 @@ body,
   transform-origin: top left;
   will-change: transform;
   user-select: none;
-  background: rgba(229, 72, 77, 0.08);
-  border: 1px solid rgba(229, 72, 77, 0.36);
+  background: rgba(229, 72, 77, 0.09);
+  border: 1px solid rgba(229, 72, 77, 0.42);
   transition: background-color 140ms var(--ease-out), border-color 140ms var(--ease-out);
 }
 
 .cv-box[data-severity="amber"] {
-  background: rgba(212, 150, 58, 0.09);
-  border-color: rgba(212, 150, 58, 0.46);
+  background: rgba(212, 150, 58, 0.10);
+  border-color: rgba(212, 150, 58, 0.52);
 }
 
 .cv-box[data-severity="anomaly"] {
-  background: rgba(223, 107, 59, 0.12);
-  border: 1px dashed rgba(223, 107, 59, 0.82);
+  background: rgba(223, 107, 59, 0.14);
+  border: 1px dashed rgba(223, 107, 59, 0.88);
 }
 
 .cv-box[data-selected="true"] {
-  background: rgba(229, 72, 77, 0.16);
-  border-color: rgba(229, 72, 77, 0.88);
-  box-shadow: 0 0 0 1px rgba(229, 72, 77, 0.25), 0 0 24px rgba(229, 72, 77, 0.22);
+  background: rgba(229, 72, 77, 0.18);
+  border-color: rgba(229, 72, 77, 0.92);
+  box-shadow: 0 0 0 1px rgba(229, 72, 77, 0.28), 0 0 24px rgba(229, 72, 77, 0.25);
 }
 
 .cv-box[data-severity="amber"][data-selected="true"] {
@@ -211,14 +197,8 @@ body,
   pointer-events: none;
 }
 
-.cv-box[data-severity="amber"] .cv-corner {
-  border-color: #f0b04c;
-}
-
-.cv-box[data-severity="anomaly"] .cv-corner {
-  border-color: #f07b47;
-}
-
+.cv-box[data-severity="amber"] .cv-corner { border-color: #f0b04c; }
+.cv-box[data-severity="anomaly"] .cv-corner { border-color: #f07b47; }
 .cv-corner.tl { top: -1px; left: -1px; border-top-width: 2px; border-left-width: 2px; }
 .cv-corner.tr { top: -1px; right: -1px; border-top-width: 2px; border-right-width: 2px; }
 .cv-corner.bl { bottom: -1px; left: -1px; border-bottom-width: 2px; border-left-width: 2px; }
@@ -258,21 +238,19 @@ body,
   align-items: center;
   gap: 6px;
   padding: 2px 7px;
-  border-radius: 3px;
+  border-radius: 4px;
   white-space: nowrap;
-  font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 600;
-  letter-spacing: 0.02em;
   line-height: 1.35;
   color: #f8fafc;
-  background: rgba(15, 19, 27, 0.90);
+  background: rgba(15, 19, 27, 0.92);
   border: 1px solid rgba(229, 72, 77, 0.65);
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
 }
 
-.cv-box[data-severity="amber"] .cv-tag { border-color: rgba(212, 150, 58, 0.72); }
-.cv-box[data-severity="anomaly"] .cv-tag { border-color: rgba(223, 107, 59, 0.85); }
+.cv-box[data-severity="amber"] .cv-tag { border-color: rgba(212, 150, 58, 0.75); }
+.cv-box[data-severity="anomaly"] .cv-tag { border-color: rgba(223, 107, 59, 0.88); }
 
 .cv-tag-dot {
   width: 6px;
@@ -281,65 +259,56 @@ body,
   background: #ff575f;
   flex-shrink: 0;
 }
-
 .cv-box[data-severity="amber"] .cv-tag-dot { background: #f0b04c; }
 .cv-box[data-severity="anomaly"] .cv-tag-dot { background: #f07b47; }
 
 .cv-tag-meta {
   color: var(--ink-secondary);
   font-weight: 500;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
 }
 
 .cv-sub {
   position: absolute;
   left: -1px;
   top: calc(100% + 3px);
-  padding: 1px 5px;
-  border-radius: 2px;
+  padding: 1px 6px;
+  border-radius: 3px;
   white-space: nowrap;
-  font-family: var(--font-mono);
-  font-size: 9.5px;
-  color: rgba(241, 244, 248, 0.82);
-  background: rgba(9, 11, 15, 0.78);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 10px;
+  color: rgba(241, 244, 248, 0.86);
+  background: rgba(9, 11, 15, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.09);
 }
 
-@media (hover: hover) and (pointer: fine) {
-  .cv-box:hover {
-    background: rgba(229, 72, 77, 0.16);
-    border-color: rgba(255, 96, 104, 0.88);
-  }
-  .cv-box[data-severity="amber"]:hover {
-    background: rgba(212, 150, 58, 0.18);
-    border-color: rgba(240, 176, 76, 0.92);
+/* Native viewport-aware Popover (modern-web-guidance: viewport-aware-dropdowns + content-first-noise-reduction) */
+[popover].obsidian-popover {
+  padding: 12px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: 12px;
+  background: #10151e;
+  color: var(--ink-primary);
+  box-shadow: 0 24px 56px rgba(0, 0, 0, 0.68);
+  overflow: visible;
+}
+
+@supports (position-area: block-end) {
+  [popover].obsidian-popover {
+    inset: auto;
+    margin: 8px 0 0 0;
+    position-area: block-end span-inline-start;
+    position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
   }
 }
 
-/* Pointer-tracking hairline spotlight row (adapted from codex-bridge_ui_layouts spotlight-cards) */
 .hl-row {
   position: relative;
-  padding: 12px 16px;
+  padding: 11px 14px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.055);
   transition: background-color 140ms var(--ease-out);
 }
 
-.hl-row::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  opacity: 0;
-  background: radial-gradient(220px circle at var(--mx, 50%) var(--my, 50%), rgba(147, 197, 253, 0.075), transparent 72%);
-  transition: opacity 200ms var(--ease-out);
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .hl-row:hover::before {
-    opacity: 1;
-  }
-}
-
-/* Unified Obsidian Interactive Press Feedback */
 .press-btn {
   transition: background-color 140ms var(--ease-out), border-color 140ms var(--ease-out), color 140ms var(--ease-out), transform 120ms var(--ease-out);
 }
@@ -348,7 +317,7 @@ body,
   transform: scale(0.97);
 }
 
-/* Native <dialog> Modals (modern-web-guidance: dialog + animate-to-from-top-layer) */
+/* Native <dialog> Modals */
 dialog.obsidian-dialog {
   padding: 0;
   border: 1px solid var(--hairline-strong);
@@ -375,17 +344,10 @@ dialog.obsidian-dialog[open]:where(:not([data-closing])) {
   display: flex;
   flex-direction: column;
   opacity: 1;
-
-  @starting-style {
-    opacity: 0;
-  }
-
+  @starting-style { opacity: 0; }
   @media (prefers-reduced-motion: no-preference) {
     transform: scale(1) translateY(0);
-
-    @starting-style {
-      transform: scale(0.95) translateY(6px);
-    }
+    @starting-style { transform: scale(0.95) translateY(6px); }
   }
 }
 
@@ -396,8 +358,6 @@ dialog.obsidian-dialog:modal {
 dialog.obsidian-dialog::backdrop {
   background-color: rgba(4, 6, 10, 0);
   backdrop-filter: blur(0px);
-  overflow: hidden;
-  overscroll-behavior: contain;
   transition-property: background-color, backdrop-filter, display, overlay;
   transition-duration: 220ms;
   transition-timing-function: var(--ease-out);
@@ -407,7 +367,6 @@ dialog.obsidian-dialog::backdrop {
 dialog.obsidian-dialog[open]:where(:not([data-closing]))::backdrop {
   background-color: rgba(4, 6, 10, 0.68);
   backdrop-filter: blur(6px);
-
   @starting-style {
     background-color: rgba(4, 6, 10, 0);
     backdrop-filter: blur(0px);
@@ -418,10 +377,5 @@ dialog.obsidian-dialog[open]:where(:not([data-closing]))::backdrop {
   dialog.obsidian-dialog,
   dialog.obsidian-dialog::backdrop {
     transition-duration: 100ms;
-  }
-  *,
-  *::before,
-  *::after {
-    scroll-behavior: auto !important;
   }
 }

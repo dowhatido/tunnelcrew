@@ -3,6 +3,7 @@ import type {
   DatasetSummary,
   DemoPhotoItem,
   DiffResponse,
+  PlsRefitResponse,
   ProbeResponse,
   ProvidersResponse,
   ReplaySpeed,
@@ -11,6 +12,7 @@ import type {
   RunDetailResponse,
   RunSummary,
   SseEventEnvelope,
+  StabilityBenchmarkResponse,
   TraceResponse,
   VisionEvidence,
 } from './types';
@@ -18,13 +20,21 @@ import type {
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, init);
   if (!res.ok) {
-    let message = `请求未成功（状态码 ${res.status}）`;
+    let message = '服务暂未正常响应，请稍后重试或切换离线回放';
     try {
       const data = await res.json();
       if (typeof data?.detail === 'string') {
         message = data.detail;
       } else if (typeof data?.detail?.message === 'string') {
-        message = data.detail.message;
+        const errs = Array.isArray(data?.detail?.errors) ? data.detail.errors : [];
+        const hint = errs
+          .slice(0, 2)
+          .map((e: { row?: number; reason?: string }) =>
+            e?.row ? `第 ${e.row} 行：${e.reason || ''}` : e?.reason || ''
+          )
+          .filter(Boolean)
+          .join('；');
+        message = hint ? `${data.detail.message}（${hint}）` : data.detail.message;
       } else if (typeof data?.message === 'string') {
         message = data.message;
       }
@@ -46,9 +56,15 @@ export async function fetchDatasets(): Promise<DatasetSummary[]> {
   return raw.datasets ?? [];
 }
 
-export async function uploadDataset(file: File): Promise<DatasetSummary> {
+export async function uploadDataset(
+  file: File,
+  options?: { name?: string; outer_diameter_mm?: number; joint_type?: 'staggered' | 'straight' }
+): Promise<DatasetSummary> {
   const form = new FormData();
   form.append('file', file);
+  if (options?.name) form.append('name', options.name);
+  if (options?.outer_diameter_mm) form.append('outer_diameter_mm', String(options.outer_diameter_mm));
+  if (options?.joint_type) form.append('joint_type', options.joint_type);
   const raw = await requestJson<{ dataset: DatasetSummary }>('/api/datasets', {
     method: 'POST',
     body: form,
@@ -93,12 +109,26 @@ export async function analyzeUploadedPhoto(params: {
   });
 }
 
-export async function fetchRuns(): Promise<{ runs: RunSummary[]; active_run_id: string | null }> {
-  const raw = await requestJson<{ runs: RunSummary[]; active_run_id?: string | null }>('/api/runs');
+export async function fetchRuns(
+  includeArchived = false
+): Promise<{ runs: RunSummary[]; active_run_id: string | null }> {
+  const query = includeArchived ? '?include_archived=true' : '';
+  const raw = await requestJson<{ runs: RunSummary[]; active_run_id?: string | null }>(`/api/runs${query}`);
   return {
     runs: raw.runs ?? [],
     active_run_id: raw.active_run_id ?? null,
   };
+}
+
+export async function archiveRun(
+  runId: string,
+  archived: boolean
+): Promise<{ run_id: string; is_archived: boolean }> {
+  return requestJson(`/api/runs/${encodeURIComponent(runId)}/archive`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ archived }),
+  });
 }
 
 export async function createRun(payload: {
@@ -162,6 +192,32 @@ export async function compareRuns(runA: string, runB: string): Promise<CompareRu
   );
 }
 
+export async function runStabilityBenchmark(payload: {
+  dataset_id: string;
+  rules_version?: string;
+  repeats?: number;
+}): Promise<StabilityBenchmarkResponse> {
+  return requestJson<StabilityBenchmarkResponse>('/api/runs/stability-benchmark', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function refitTsiPls(payload: {
+  run_id?: string;
+  dataset_id?: string;
+  rules_version?: string;
+  extra_tsr: number;
+  inputs?: Record<string, number>;
+}): Promise<PlsRefitResponse> {
+  return requestJson<PlsRefitResponse>('/api/methods/tsi-pls-refit', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
 export function getArtifactDownloadUrl(runId: string, name: string): string {
   return `/api/runs/${encodeURIComponent(runId)}/artifacts/${encodeURIComponent(name)}`;
 }
@@ -178,6 +234,9 @@ export async function saveProviders(payload: {
   api_key?: string;
   revoke_key?: boolean;
   role_overrides?: Record<string, RoleOverrideValue>;
+  fallback_order?: string[];
+  token_budget_per_run?: number;
+  reset_circuit?: boolean;
 }): Promise<ProvidersResponse> {
   return requestJson<ProvidersResponse>('/api/providers', {
     method: 'POST',

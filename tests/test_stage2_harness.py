@@ -65,7 +65,7 @@ def test_startup_preset_seeding_and_crash_recovery(tmp_path: Path) -> None:
     assert any(x["run_id"] == "run_crashed_1" for x in storage.list_runs(include_archived=True))
     assert storage.set_archived("run_crashed_1", False) is True
 
-    # 空库启动自动预置 2 条真实 81 环记录
+    # 空库启动自动预置 3 条真实权威记录（81 环正常 + 81 环 E-401 自愈 + 上海地铁 582 环三体系）
     app = create_app(
         db_path=tmp_path / "fresh.db",
         runs_dir=runs_dir,
@@ -79,10 +79,12 @@ def test_startup_preset_seeding_and_crash_recovery(tmp_path: Path) -> None:
         resp = client.get("/api/runs")
         assert resp.status_code == 200
         runs = resp.json()["runs"]
-        assert len(runs) == 2
+        assert len(runs) == 3
         assert all(x["status"] == "DELIVERED" and x["is_preset"] is True for x in runs)
         faults = {x["fault_mode"] for x in runs}
         assert faults == {None, "E-401"}
+        ds_ids = {x["dataset_id"] for x in runs}
+        assert ds_ids == {"case1_cecs81", "case2_shanghai582"}
 
 
 def test_providers_security_csrf_masking_and_base_url_reset(test_env, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -607,3 +609,290 @@ def test_reasoning_model_truncation_retry_and_no_cache_html(test_env, monkeypatc
         r_idx = client.get("/")
         assert r_idx.status_code == 200
         assert "no-cache" in r_idx.headers.get("cache-control", "").lower()
+
+
+def test_v3_security_sandbox_escapes_and_input_validation(test_env, tmp_path: Path) -> None:
+    """v3.0 安全回归：15 类沙箱逃逸与 OOM 拦截、错误脱敏、零 HTTP 500 输入校验与 role_overrides 兼容。"""
+    app, client, _ = test_env
+
+    # 1. 静态 AST 门禁拦截 pathlib / 模块逃逸属性 / 动态 open / 非法路径 open
+    escape_payloads = [
+        "import pathlib\npathlib.os.system('id')",
+        "import collections\ncollections._sys.exit(1)",
+        "import re\nre.sys.modules['os'].system('id')",
+        "import json\nf = open('/etc/passwd')",
+        "import json\np = '/etc/passwd'\nf = open(p)",
+        "import json\nx = ().__class__.__bases__[0]",
+        "import os\nos.system('id')",
+        "import subprocess\nsubprocess.run(['id'])",
+    ]
+    for code in escape_payloads:
+        chk = ast_sandbox.check_ast_safety(code)
+        assert chk["passed"] is False, f"Expected AST gate to block: {code}"
+
+    # 2. 700MB 内存炸弹在运行时 RSS 看门狗下被终止，且 stderr 脱敏不暴露宿主机绝对路径
+    sb_dir = tmp_path / "sb_oom"
+    sb_dir.mkdir(parents=True, exist_ok=True)
+    oom_code = "import json\ndata = bytearray(700 * 1024 * 1024)\nfor i in range(0, len(data), 4096): data[i] = 1\n"
+    res_oom = ast_sandbox.run_in_sandbox(oom_code, sb_dir, {}, {}, timeout_s=15)
+    assert res_oom["ok"] is False
+    assert res_oom["outcome"] in {"oom", "runtime_error", "timeout"}
+    assert "/Users/" not in (res_oom.get("stderr") or "")
+
+    # 3. 异常客户端输入必须返回 400/404/422，绝不抛出 HTTP 500
+    assert client.post("/api/runs", content=b"[1,2,3]", headers={"Content-Type": "application/json"}).status_code == 400
+    assert client.post("/api/providers", content=b"\"bad\"", headers={"Content-Type": "application/json"}).status_code == 400
+    assert client.post(
+        "/api/providers",
+        json={"provider_id": "deepseek", "role_overrides": {"coder": 12345}},
+    ).status_code == 400
+    assert client.post(
+        "/api/vision/analyze",
+        json={"demo_photo_id": "P01", "mm_per_pixel": -0.5},
+    ).status_code == 400
+    assert client.post(
+        "/api/vision/analyze",
+        json={"demo_photo_id": "P01", "ring_id": "not-an-int"},
+    ).status_code == 400
+
+    # 4. role_overrides 同时兼容字符串简写与对象格式
+    r_str = client.post(
+        "/api/providers",
+        json={"provider_id": "deepseek", "role_overrides": {"coder": "deepseek", "planner": None}},
+    )
+    assert r_str.status_code == 200
+    r_obj = client.post(
+        "/api/providers",
+        json={
+            "provider_id": "deepseek",
+            "role_overrides": {"coder": {"provider_id": "deepseek", "model": "deepseek-chat"}},
+        },
+    )
+    assert r_obj.status_code == 200
+    assert r_obj.json()["role_overrides"]["coder"]["provider_id"] == "deepseek"
+
+
+def test_v3_e201_dataset_integrity_hitl_clear_and_offline_bundle(test_env, tmp_path: Path) -> None:
+    """v3.0 业务闭环回归：E-201 不串台、E-MAX-ROUNDS 停机、HITL needs_confirm 清零、offline_bundle.zip 零依赖脱机复算。"""
+    import zipfile
+
+    app, client, _ = test_env
+    orch = app.state.orchestrator
+
+    # 1. E-201 在 81 环数据集上自愈后保持 81 环自身 TSI=3.01，不被 582 环覆盖
+    r_201 = orch.start_run("case1_cecs81", fault_mode="E-201", use_deterministic=True, blocking=True)
+    d_201 = orch.load_run_detail(r_201["run_id"])
+    assert d_201["run"]["status"] == "DELIVERED"
+    assert d_201["run"]["rounds"] == 2
+    assert d_201["result"]["cross_methods"]["tsi"]["tsi"] == 3.01
+    assert d_201["run"]["summary"]["cloud_copula_level"] == "Ⅳ"  # 不带重复"级"
+
+    # 2. E-MAX-ROUNDS 通过公开 API 触发连续 3 轮无法修复停机
+    r_max = orch.start_run("case1_cecs81", fault_mode="E-MAX-ROUNDS", use_deterministic=True, blocking=True)
+    d_max = orch.load_run_detail(r_max["run_id"])
+    assert d_max["run"]["status"] == "FAILED"
+    assert d_max["run"]["rounds"] == 3
+
+    # 3. HITL confirm / reject 后 needs_confirm 必须清零，reopen 后恢复为 True
+    p06 = client.post("/api/vision/analyze", json={"demo_photo_id": "P06"}).json()
+    p07 = client.post("/api/vision/analyze", json={"demo_photo_id": "P07"}).json()
+    run_hitl = client.post(
+        "/api/runs",
+        json={
+            "dataset_id": "case1_cecs81",
+            "photo_ids": [p06["photo_id"], p07["photo_id"]],
+            "use_deterministic": True,
+        },
+    ).json()
+    rid_hitl = run_hitl["run_id"]
+    deadline = time.time() + 10
+    while time.time() < deadline:
+        if client.get(f"/api/runs/{rid_hitl}/detail").json()["run"]["status"] == "AWAITING_VISION_CONFIRM":
+            break
+        time.sleep(0.1)
+
+    c1 = client.post(
+        f"/api/runs/{rid_hitl}/confirm-vision",
+        json={"decisions": [{"photo_id": p06["photo_id"], "action": "confirm", "mm_per_pixel": 0.25}]},
+    ).json()
+    p06_after = next(v for v in c1["vision_items"] if v["photo_id"] == p06["photo_id"])
+    assert p06_after["status"] == "CONFIRMED"
+    assert p06_after["needs_confirm"] is False
+    assert p06_after["ledger_code"] == "P1"
+
+    c_reopen = client.post(
+        f"/api/runs/{rid_hitl}/confirm-vision",
+        json={"decisions": [{"photo_id": p06["photo_id"], "action": "reopen"}]},
+    ).json()
+    p06_reopened = next(v for v in c_reopen["vision_items"] if v["photo_id"] == p06["photo_id"])
+    assert p06_reopened["status"] == "PENDING_CONFIRM"
+    assert p06_reopened["needs_confirm"] is True
+
+    # 全部确认让任务结束释放锁
+    client.post(
+        f"/api/runs/{rid_hitl}/confirm-vision",
+        json={
+            "decisions": [
+                {"photo_id": p06["photo_id"], "action": "reject", "note": "排除"},
+                {"photo_id": p07["photo_id"], "action": "confirm", "mm_per_pixel": 0.22},
+            ]
+        },
+    )
+    deadline = time.time() + 15
+    while time.time() < deadline:
+        st = client.get(f"/api/runs/{rid_hitl}/detail").json()["run"]["status"]
+        if st in {"DELIVERED", "FAILED", "CANCELLED"}:
+            break
+        time.sleep(0.15)
+    assert client.get(f"/api/runs/{rid_hitl}/detail").json()["run"]["status"] == "DELIVERED"
+
+    # 4. offline_bundle.zip 零 PYTHONPATH 脱机解压即运行并零偏差通过
+    zip_resp = client.get(f"/api/runs/{r_201['run_id']}/artifacts/offline_bundle.zip")
+    assert zip_resp.status_code == 200
+    bundle_zip = tmp_path / "offline_bundle.zip"
+    bundle_zip.write_bytes(zip_resp.content)
+    unzip_dir = tmp_path / "unzipped_bundle"
+    unzip_dir.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(bundle_zip, "r") as zf:
+        names = set(zf.namelist())
+        assert {"calc_agent.py", "tunnel_sdk.py", "input.json", "rules.json", "verify_result.json", "README.txt"}.issubset(names)
+        zf.extractall(unzip_dir)
+
+    clean_env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin")}
+    proc = subprocess.run(
+        [sys.executable, "calc_agent.py"],
+        cwd=str(unzip_dir),
+        env=clean_env,
+        capture_output=True,
+        text=True,
+        timeout=15,
+    )
+    assert proc.returncode == 0, proc.stderr
+    repro = json.loads((unzip_dir / "result.json").read_text(encoding="utf-8"))
+    assert repro["interval_level"] == 5
+    assert repro["cross_methods"]["tsi"]["tsi"] == 3.01
+    assert len(repro["ring_results"]) == 81
+
+
+def test_v31_gateway_ha_fallback_circuit_budget_cancel_and_paper_apis(
+    test_env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """v3.1 档位 1 回归：模型网关主备自动故障转移、熔断器、Token 预算护栏、取消瞬断、TSI PLS 41 组重拟合与 3 轮稳定性压测。"""
+    import threading
+    import httpx
+    from backend.providers import ProviderCallError
+
+    app, client, _ = test_env
+    pm = app.state.providers
+
+    # 1. 配置主备故障转移链（deepseek -> bailian）与预算
+    r_cfg = client.post(
+        "/api/providers",
+        json={
+            "default_provider_id": "deepseek",
+            "provider_id": "deepseek",
+            "api_key": "sk-primary-test-1111",
+            "fallback_order": ["bailian"],
+            "token_budget_per_run": 2500,
+        },
+    )
+    assert r_cfg.status_code == 200
+    assert r_cfg.json()["fallback_order"] == ["bailian"]
+    assert r_cfg.json()["token_budget_per_run"] == 2500
+    r_cfg2 = client.post(
+        "/api/providers",
+        json={"provider_id": "bailian", "api_key": "sk-backup-test-2222"},
+    )
+    assert r_cfg2.status_code == 200
+
+    class _MockResp:
+        def __init__(self, status_code: int, payload: dict) -> None:
+            self.status_code = status_code
+            self._payload = payload
+
+        def json(self) -> dict:
+            return self._payload
+
+    hit_urls: list[str] = []
+
+    def _mock_post_fallback(self, url, headers=None, json=None):
+        hit_urls.append(str(url))
+        if "deepseek" in str(url):
+            return _MockResp(503, {"error": "overloaded"})
+        return _MockResp(
+            200,
+            {
+                "choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": '{"fallback":"ok"}'}}],
+                "usage": {"prompt_tokens": 900, "completion_tokens": 500},
+            },
+        )
+
+    monkeypatch.setattr(httpx.Client, "post", _mock_post_fallback)
+    res_fb = pm.chat_completion(
+        "planner",
+        [{"role": "user", "content": "hi"}],
+        run_id="run_gw_test",
+        round_num=1,
+        max_retries=0,
+    )
+    assert res_fb["provider_id"] == "bailian"
+    assert res_fb["fallback_used"] is True
+    assert res_fb["attempted_providers"] == ["deepseek", "bailian"]
+
+    # 2. 触发熔断（deepseek 连续 3 次 503 后进入 60s 熔断冷却，第 4 次直接跳过 deepseek）
+    for _ in range(2):
+        pm.chat_completion("planner", [{"role": "user", "content": "hi"}], run_id="run_cb_1", round_num=1, max_retries=0)
+    pub = client.get("/api/providers").json()
+    ds_pub = next(p for p in pub["providers"] if p["provider_id"] == "deepseek")
+    assert ds_pub["circuit_open"] is True
+    assert ds_pub["circuit_remaining_s"] > 0
+
+    hit_urls.clear()
+    res_skip = pm.chat_completion("planner", [{"role": "user", "content": "hi"}], run_id="run_cb_2", round_num=1, max_retries=0)
+    assert res_skip["provider_id"] == "bailian"
+    assert all("deepseek" not in u for u in hit_urls)
+    pm.reset_circuit()
+
+    # 3. 单次运行令牌预算护栏（run_gw_test 已用 1400，再跑一次 +1400=2800 >= 2500 -> 下一次被拦截）
+    pm.chat_completion("coder", [{"role": "user", "content": "hi"}], run_id="run_gw_test", round_num=1, max_retries=0)
+    with pytest.raises(ProviderCallError) as exc_b:
+        pm.chat_completion("reviewer", [{"role": "user", "content": "hi"}], run_id="run_gw_test", round_num=1, max_retries=0)
+    assert exc_b.value.error_code == "budget_exceeded"
+
+    # 4. 取消信号瞬断活跃 HTTP 请求
+    cancel_evt = threading.Event()
+    cancel_evt.set()
+    with pytest.raises(ProviderCallError) as exc_c:
+        pm.chat_completion("planner", [{"role": "user", "content": "hi"}], run_id="run_cancel_1", cancel_event=cancel_evt)
+    assert exc_c.value.error_code == "cancelled"
+
+    monkeypatch.undo()
+
+    # 5. TSI 偏最小二乘 40/41 组动态重拟合接口
+    r_pls = client.post(
+        "/api/methods/tsi-pls-refit",
+        json={"dataset_id": "case2_shanghai582", "extra_tsr": 4.15},
+    )
+    assert r_pls.status_code == 200
+    pls_data = r_pls.json()
+    assert pls_data["baseline_40"]["n_samples"] == 40
+    assert pls_data["baseline_40"]["r2"] == 0.841
+    assert pls_data["refit_41"]["n_samples"] == 41
+    assert len(pls_data["features"]) == 6
+    assert pls_data["features"][2]["input_val"] == 3.2758
+    assert pls_data["predicted_tsi_40"] is not None and pls_data["predicted_tsi_41"] is not None
+    # 非法 TSR 返回 400
+    assert client.post("/api/methods/tsi-pls-refit", json={"dataset_id": "case2_shanghai582", "extra_tsr": 9.9}).status_code == 400
+
+    # 6. 一键 3 轮确定性稳定性压测接口
+    r_stab = client.post(
+        "/api/runs/stability-benchmark",
+        json={"dataset_id": "case1_cecs81", "repeats": 3},
+    )
+    assert r_stab.status_code == 200
+    stab = r_stab.json()
+    assert stab["repeats"] == 3
+    assert stab["all_identical"] is True
+    assert stab["unique_hash_count"] == 1
+    assert stab["max_ring_mismatch"] == 0
+    assert len(stab["runs"]) == 3

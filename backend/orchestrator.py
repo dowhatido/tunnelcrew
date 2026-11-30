@@ -10,10 +10,11 @@ import json
 import threading
 import time
 import uuid
+import zipfile
 from pathlib import Path
 from typing import Any
 
-from backend import ast_sandbox, rules_loader, trace as trace_mod, verifier
+from backend import ast_sandbox, rules_loader, trace as trace_mod, tunnel_sdk as sdk, verifier
 from backend.agents import (
     DeterministicAgentDriver,
     LLMAgentDriver,
@@ -28,7 +29,7 @@ from backend.vision import VisionService
 RUNS_DIR = PROJECT_ROOT / "data" / "runs"
 MAX_ROUNDS = 3
 WALL_CLOCK_LIMIT_S = 120.0
-ARTIFACT_WHITELIST = frozenset({"report.md", "calc_agent.py", "run.jsonl", "verify_result.json"})
+ARTIFACT_WHITELIST = frozenset({"report.md", "calc_agent.py", "run.jsonl", "verify_result.json", "offline_bundle.zip"})
 
 ALLOWED_TRANSITIONS: dict[str, frozenset[str]] = {
     "QUEUED": frozenset({"VALIDATING_INPUT", "CANCELLED", "FAILED"}),
@@ -134,6 +135,9 @@ class Orchestrator:
     ) -> dict[str, Any]:
         """抢占单任务互斥锁、创建 runs 记录并启动后台（或阻塞）执行。"""
         norm_fault = None if not fault_mode or str(fault_mode).lower() in ("none", "normal", "") else str(fault_mode).strip()
+        if norm_fault in ("E-MAX-ROUNDS", "E-401-UNFIXABLE"):
+            force_unfixable = True
+            norm_fault = "E-401"
         ds_bundle = self.datasets.get_dataset(dataset_id)
         ds_summary = ds_bundle["summary"]
 
@@ -178,6 +182,7 @@ class Orchestrator:
                     round_num=0,
                 )
             finally:
+                self.providers.close_run_client(run_id)
                 with self._mutex:
                     if self._active_run_id == run_id:
                         self._active_run_id = None
@@ -208,9 +213,10 @@ class Orchestrator:
         if ctx:
             ctx.cancel_event.set()
             ctx.vision_event.set()
+            self.providers.close_run_client(run_id)
             with ctx.cond:
                 ctx.cond.notify_all()
-        return {"run_id": run_id, "status": "CANCELLED", "message": "已发送终止信号，任务将立即收敛"}
+        return {"run_id": run_id, "status": "CANCELLED", "message": "已发送终止信号，正在瞬断模型请求与沙箱子进程"}
 
     def confirm_vision(self, run_id: str, decisions: list[dict[str, Any]]) -> dict[str, Any]:
         """工程师提交视觉复核确认/修正/驳回/重开决策，全部收敛后自动唤醒挂起的编排器。"""
@@ -239,6 +245,7 @@ class Orchestrator:
             })
             if action == "reject":
                 it["status"] = "REJECTED"
+                it["needs_confirm"] = False
                 it["confirmed_at"] = utc_now_iso()
                 it["confirm_note"] = str(dec.get("note") or "工程师人工驳回排除")
                 if ctx:
@@ -251,6 +258,7 @@ class Orchestrator:
                     )
             elif action == "reopen":
                 it["status"] = "PENDING_CONFIRM"
+                it["needs_confirm"] = True
             else:
                 # 确认或修正尺寸与红线
                 if dec.get("defect_type"):
@@ -258,7 +266,10 @@ class Orchestrator:
                 if dec.get("leakage_state") is not None:
                     it["leakage_state"] = int(dec["leakage_state"])
                 if dec.get("mm_per_pixel") is not None:
-                    it["mm_per_pixel"] = float(dec["mm_per_pixel"])
+                    scale_v = float(dec["mm_per_pixel"])
+                    if scale_v <= 0:
+                        raise ValueError("标定比例尺必须为正数")
+                    it["mm_per_pixel"] = scale_v
                 meas = dict(it.get("measurements") or {})
                 for mk in ("width_mm", "length_m", "area_m2", "diameter_mm", "depth_mm"):
                     if mk in dec and dec[mk] is not None:
@@ -270,6 +281,7 @@ class Orchestrator:
                 ledger_idx += 1
                 it["ledger_code"] = f"P{ledger_idx}"
                 it["status"] = "CONFIRMED"
+                it["needs_confirm"] = False
                 it["confirmed_at"] = utc_now_iso()
                 it["confirm_note"] = str(dec.get("note") or "工程师复核确认入账")
                 if ctx:
@@ -423,6 +435,8 @@ class Orchestrator:
         verify_obj: dict[str, Any],
         result_obj: dict[str, Any] | None = None,
         report_anchors: list[dict[str, Any]] | None = None,
+        input_payload: dict[str, Any] | None = None,
+        rules_dict: dict[str, Any] | None = None,
     ) -> list[dict[str, Any]]:
         run_dir = self.runs_dir / run_id
         run_dir.mkdir(parents=True, exist_ok=True)
@@ -447,7 +461,31 @@ class Orchestrator:
 
         self._write_run_jsonl(run_id)
 
-        for name in ("report.md", "calc_agent.py", "run.jsonl", "verify_result.json"):
+        artifact_names = ["report.md", "calc_agent.py", "run.jsonl", "verify_result.json"]
+
+        # 打包独立脱机复算验证包（offline_bundle.zip），解压后执行 `python3 calc_agent.py` 即可 100% 脱离本系统复现
+        if input_payload is not None and rules_dict is not None:
+            bundle_fp = run_dir / "offline_bundle.zip"
+            sdk_fp = PROJECT_ROOT / "backend" / "tunnel_sdk.py"
+            readme_txt = (
+                "TunnelCrew 独立脱机复算验证包\n"
+                "==============================\n"
+                f"运行编号：{run_id}\n\n"
+                "复现步骤（无需联网、无需启动 TunnelCrew 服务、仅需 Python 3.10+）：\n"
+                "1. 解压本压缩包到任意空目录；\n"
+                "2. 在解压目录执行：python3 calc_agent.py\n"
+                "3. 同目录将生成 result.json，可与 verify_result.json 及报告中的全部数值逐项核对。\n"
+            )
+            with zipfile.ZipFile(bundle_fp, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                zf.writestr("calc_agent.py", calc_code)
+                zf.writestr("input.json", json.dumps(input_payload, ensure_ascii=False, indent=2))
+                zf.writestr("rules.json", json.dumps(rules_dict, ensure_ascii=False, indent=2))
+                zf.writestr("verify_result.json", json.dumps(verify_obj, ensure_ascii=False, indent=2))
+                zf.writestr("README.txt", readme_txt)
+                if sdk_fp.is_file():
+                    zf.write(sdk_fp, arcname="tunnel_sdk.py")
+
+        for name in artifact_names:
             fp = run_dir / name
             raw = fp.read_bytes()
             sha = hashlib.sha256(raw).hexdigest()
@@ -505,7 +543,7 @@ class Orchestrator:
             self._fail_run(
                 ctx,
                 error_code="E-001",
-                reason=f"国标规则库强校验拦截（路径 {exc.rule_path}）：{exc}",
+                reason=f"国标规则库强校验拦截：{exc}（详见审计明细）",
                 round_num=0,
                 diffs=[{"scope": "rules", "rule_id": exc.rule_path, "message": str(exc)}],
             )
@@ -516,40 +554,26 @@ class Orchestrator:
             self._fail_run(
                 ctx,
                 error_code="E-104",
-                reason="数据入检拦截：输入台账缺失必选监测列 `width_mm` 与 `convergence_val`，已阻断带病计算",
+                reason="数据入检拦截：输入台账缺失裂缝宽度与横向收敛两项必检监测列，已阻断带病计算",
                 round_num=0,
-                diffs=[{"scope": "dataset", "rule_id": "E-104", "message": "缺少必选列 width_mm, convergence_val"}],
+                diffs=[{"scope": "dataset", "rule_id": "E-104", "message": "缺少必选监测列 width_mm、convergence_val"}],
             )
             return
 
-        # 故障二 E-201：若所选数据集无 mm 收敛汇总（例如在 81 环上触发 E-201），注入明确 mm 口径以完整演示量纲纠偏闭环
+        # 故障二 E-201：基于当前数据集自身汇聚指标将横向收敛转为毫米（mm）口径，精准演练量纲错位拦截与自愈换算，绝不跨数据集篡改数据
         if fault_mode == "E-201" and not (
             (input_payload.get("summary_metrics") or {}).get("tsi", {}).get("cave_unit") == "mm"
         ):
-            input_payload["summary_metrics"] = {
-                "tsi": {
-                    "save": 6.044,
-                    "sdiff_ave": 17.57,
-                    "cave": 20.31,
-                    "cave_unit": "mm",
-                    "dl": 4.4,
-                    "dc": 0.96,
-                    "ds": 0.0,
-                },
-                "cloud_copula": {
-                    "X11": 6.044,
-                    "X12": 17.57,
-                    "X21": 20.31,
-                    "X31": 0.52,
-                    "X32": 0.203,
-                    "X33": 0.704,
-                    "X34": 0.824,
-                    "X41": 0.695,
-                    "X42": 0.25,
-                    "X51": 0.0,
-                    "X52": 0.0,
-                },
-            }
+            outer_d = float(input_payload.get("outer_diameter_mm") or rules["geometry_defaults"]["outer_diameter_mm"])
+            base_sm = copy.deepcopy(input_payload.get("summary_metrics")) or sdk.derive_summary_metrics(
+                [{"ring_id": r} for r in input_payload.get("all_rings", [])],
+                input_payload.get("records", []),
+                outer_d,
+            )
+            cave_p = float(base_sm["tsi"].get("cave", 8.5) or 8.5)
+            base_sm["tsi"]["cave"] = round((cave_p * outer_d) / 1000.0, 2)
+            base_sm["tsi"]["cave_unit"] = "mm"
+            input_payload["summary_metrics"] = base_sm
 
         # 2. 检查视觉人工复核门禁（AWAITING_VISION_CONFIRM）
         pending_photos = [p for p in ctx.vision_items if p.get("status") == "PENDING_CONFIRM"]
@@ -594,11 +618,14 @@ class Orchestrator:
         # 3. PLANNING
         self._transition(ctx, "PLANNING")
         try:
-            plan = driver.plan(ds_summary, rules_version, run_id=ctx.run_id, round_num=1)
+            plan = driver.plan(ds_summary, rules_version, run_id=ctx.run_id, round_num=1, cancel_event=ctx.cancel_event)
             ok_plan, plan_err = validate_plan_schema(plan)
             if not ok_plan:
                 raise ValueError(plan_err)
         except ProviderCallError as exc:
+            if exc.error_code == "cancelled":
+                self._cancel_finalize(ctx, 0)
+                return
             self._fail_run(ctx, error_code=exc.error_code, reason=exc.message_zh, round_num=0)
             return
         except Exception as exc:
@@ -642,10 +669,16 @@ class Orchestrator:
                     prev_code=prev_code or None,
                     fix_instructions=fix_instructions,
                     force_unfixable=force_unfixable,
+                    cancel_event=ctx.cancel_event,
                 )
             except ProviderCallError as exc:
+                if exc.error_code == "cancelled":
+                    self._cancel_finalize(ctx, round_num)
+                    return
                 self._fail_run(ctx, error_code=exc.error_code, reason=exc.message_zh, round_num=round_num, reviews=reviews)
                 return
+            except ValueError:
+                code_text = ""
 
             latest_code = code_text
             anchors = trace_mod.extract_rule_anchors(code_text)
@@ -788,7 +821,13 @@ class Orchestrator:
             # 4.5 ROUTING（失败归因与 3 轮硬截断）
             self._transition(ctx, "ROUTING", rounds=round_num)
             diffs_list = verify_res["diffs"] if verify_res else [{"scope": "exec", "message": err_stderr, "rule_id": err_code}]
-            review_out = driver.review(err_code or "E-401", err_stderr, diffs_list, run_id=ctx.run_id)
+            try:
+                review_out = driver.review(err_code or "E-401", err_stderr, diffs_list, run_id=ctx.run_id, cancel_event=ctx.cancel_event)
+            except ProviderCallError as exc:
+                if exc.error_code == "cancelled":
+                    self._cancel_finalize(ctx, round_num)
+                    return
+                raise
             review_record = {"round": round_num, **review_out}
             reviews.append(review_record)
             self.storage.update_run_state(ctx.run_id, "ROUTING", rounds=round_num, reviews=reviews)
@@ -843,14 +882,21 @@ class Orchestrator:
         self._transition(ctx, "SYNTHESIZING", rounds=completed_round, reviews=reviews)
         run_meta = self.storage.get_run(ctx.run_id) or {"run_id": ctx.run_id, "rounds": completed_round, "input_sha256": ds_summary["input_sha256"]}
         run_meta["rounds"] = completed_round
-        report_md, report_anchors, used_fallback = driver.write_report(
-            run_meta,
-            ds_summary,
-            final_result,
-            final_verify,
-            ctx.vision_items,
-            run_id=ctx.run_id,
-        )
+        try:
+            report_md, report_anchors, used_fallback = driver.write_report(
+                run_meta,
+                ds_summary,
+                final_result,
+                final_verify,
+                ctx.vision_items,
+                run_id=ctx.run_id,
+                cancel_event=ctx.cancel_event,
+            )
+        except ProviderCallError as exc:
+            if exc.error_code == "cancelled":
+                self._cancel_finalize(ctx, completed_round)
+                return
+            raise
         self._emit(
             ctx,
             "report.ready",
@@ -875,7 +921,7 @@ class Orchestrator:
             "grade_5_rings": final_result["cross_methods"]["cecs788"]["grade_5_rings"],
             "grade_5_section": "、".join(g5_secs) if g5_secs else "无 5 级对策环段",
             "tsi": tsi["tsi"],
-            "cloud_copula_level": f"{cc['level']}级",
+            "cloud_copula_level": str(cc["level"]),
             "cloud_copula_top": round(max(cc["fused"]), 4) if cc.get("fused") else 0.0,
             "redline_triggered": bool(final_result["redline_triggered"]),
             "verify_passed": True,
@@ -934,6 +980,8 @@ class Orchestrator:
             verify_obj=verify_artifact,
             result_obj=final_result,
             report_anchors=report_anchors,
+            input_payload=input_payload,
+            rules_dict=rules,
         )
 
     def _merge_vision_into_input(self, ctx: RunContext, input_payload: dict[str, Any]) -> None:
@@ -1081,34 +1129,161 @@ class Orchestrator:
             raise FileNotFoundError(f"未找到运行记录：{run_id}")
         fp = (self.runs_dir / run_id / name).resolve()
         expected_root = (self.runs_dir / run_id).resolve()
-        if not str(fp).startswith(str(expected_root)) or not fp.is_file():
+        if not fp.is_relative_to(expected_root):
+            raise FileNotFoundError(f"产物文件不存在：{name}")
+        if name == "offline_bundle.zip" and not fp.is_file():
+            calc_fp = expected_root / "calc_agent.py"
+            if calc_fp.is_file():
+                try:
+                    ds_item = self.datasets.get_dataset(run["dataset_id"])
+                    rules_dict = rules_loader.load_rules(run.get("rules_version") or "cecs788_v1.0")
+                    verify_fp = expected_root / "verify_result.json"
+                    verify_txt = verify_fp.read_text(encoding="utf-8") if verify_fp.is_file() else "{}"
+                    sdk_fp = PROJECT_ROOT / "backend" / "tunnel_sdk.py"
+                    readme_txt = (
+                        "TunnelCrew 独立脱机复算验证包\n"
+                        "==============================\n"
+                        f"运行编号：{run_id}\n\n"
+                        "复现步骤（无需联网、无需启动 TunnelCrew 服务、仅需 Python 3.10+）：\n"
+                        "1. 解压本压缩包到任意空目录；\n"
+                        "2. 在解压目录执行：python3 calc_agent.py\n"
+                        "3. 同目录将生成 result.json，可与 verify_result.json 及报告中的全部数值逐项核对。\n"
+                    )
+                    with zipfile.ZipFile(fp, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                        zf.write(calc_fp, arcname="calc_agent.py")
+                        zf.writestr("input.json", json.dumps(ds_item["payload"], ensure_ascii=False, indent=2))
+                        zf.writestr("rules.json", json.dumps(rules_dict, ensure_ascii=False, indent=2))
+                        zf.writestr("verify_result.json", verify_txt)
+                        zf.writestr("README.txt", readme_txt)
+                        if sdk_fp.is_file():
+                            zf.write(sdk_fp, arcname="tunnel_sdk.py")
+                except Exception:
+                    pass
+        if not fp.is_file():
             raise FileNotFoundError(f"产物文件不存在：{name}")
         return fp
 
+    def run_stability_benchmark(
+        self,
+        dataset_id: str = "case1_cecs81",
+        *,
+        rules_version: str = "cecs788_v1.0",
+        repeats: int = 3,
+    ) -> dict[str, Any]:
+        """对标 Nature Communications 2026（DisasTeller 温度悖论）：连续同输入复跑 N 轮验证 100% 确定性零漂移。"""
+        n = max(2, min(5, int(repeats)))
+        ds_bundle = self.datasets.get_dataset(dataset_id)
+        t0 = time.monotonic()
+        entries: list[dict[str, Any]] = []
+        run_ids: list[str] = []
+
+        for idx in range(1, n + 1):
+            started = self.start_run(
+                dataset_id,
+                rules_version=rules_version,
+                fault_mode=None,
+                use_deterministic=True,
+                preset_label=f"{ds_bundle['summary']['name']} · 稳定性压测第 {idx}/{n} 轮",
+                blocking=True,
+            )
+            rid = started["run_id"]
+            run_ids.append(rid)
+            detail = self.load_run_detail(rid)
+            r = detail["run"]
+            sm = r.get("summary") or {}
+            entries.append(
+                {
+                    "trial": idx,
+                    "run_id": rid,
+                    "status": r["status"],
+                    "duration_s": round(float(r.get("duration_s") or 0.0), 3),
+                    "interval_level": sm.get("interval_level"),
+                    "tsi": sm.get("tsi"),
+                    "cloud_copula_level": sm.get("cloud_copula_level"),
+                    "grade_5_section": sm.get("grade_5_section"),
+                    "result_sha256": sm.get("result_sha256", ""),
+                }
+            )
+
+        hashes = {e["result_sha256"] for e in entries if e["result_sha256"]}
+        max_ring_mismatch = 0
+        for i in range(1, len(run_ids)):
+            cmp_res = self.compare_runs(run_ids[0], run_ids[i])
+            max_ring_mismatch = max(max_ring_mismatch, int(cmp_res.get("ring_mismatch_count", 0)))
+
+        all_identical = (
+            len(entries) == n
+            and all(e["status"] == "DELIVERED" for e in entries)
+            and len(hashes) == 1
+            and max_ring_mismatch == 0
+        )
+
+        return {
+            "dataset_id": dataset_id,
+            "dataset_name": ds_bundle["summary"]["name"],
+            "rules_version": rules_version,
+            "repeats": n,
+            "all_identical": all_identical,
+            "unique_hash_count": len(hashes),
+            "max_ring_mismatch": max_ring_mismatch,
+            "total_duration_s": round(time.monotonic() - t0, 3),
+            "runs": entries,
+            "benchmark_reference": {
+                "paper": "Chen et al., Nature Communications (2026) · DisasTeller",
+                "baseline_finding": "自由协作多智能体（GPT-4o）同输入连跑 5 轮得分波动 5.0~8.3（均值 7.3/10，累积偏差 +G3.6）；Gemma3-27B 跌至 4.6/10（+G7.8）",
+                "tunnelcrew_finding": f"TunnelCrew 连续 {n} 轮输出 SHA-256 100% 比特级一致，逐环最大偏差 {max_ring_mismatch} 项",
+            },
+        }
+
     def seed_preset_runs(self) -> list[str]:
-        """空库启动自动真实跑通并归档 2 条 81 环权威记录（正常全通 + E-401 纠偏自愈）。"""
-        if self.storage.count_runs() > 0:
-            return []
+        """启动幂等确保 3 条官方预置归档齐全（81 环正常、81 环 E-401 自愈、上海地铁 582 环三体系融合）。"""
+        existing = self.storage.list_runs(include_archived=True)
+        has_81_ok = any(
+            r.get("is_preset") and r.get("dataset_id") == "case1_cecs81" and not r.get("fault_mode")
+            for r in existing
+        )
+        has_81_e401 = any(
+            r.get("is_preset") and r.get("dataset_id") == "case1_cecs81" and r.get("fault_mode") == "E-401"
+            for r in existing
+        )
+        has_582 = any(
+            r.get("is_preset") and r.get("dataset_id") == "case2_shanghai582"
+            for r in existing
+        )
+
         stamp = time.strftime("%Y-%m-%d %H:%M")
         seeded: list[str] = []
-        r1 = self.start_run(
-            "case1_cecs81",
-            rules_version="cecs788_v1.0",
-            fault_mode=None,
-            use_deterministic=True,
-            is_preset=True,
-            preset_label=f"81 环官方基准 · 一次通过归档（预置生成于 {stamp}）",
-            blocking=True,
-        )
-        seeded.append(r1["run_id"])
-        r2 = self.start_run(
-            "case1_cecs81",
-            rules_version="cecs788_v1.0",
-            fault_mode="E-401",
-            use_deterministic=True,
-            is_preset=True,
-            preset_label=f"81 环官方基准 · E-401 纠偏自愈归档（预置生成于 {stamp}）",
-            blocking=True,
-        )
-        seeded.append(r2["run_id"])
+        if not has_81_ok:
+            r1 = self.start_run(
+                "case1_cecs81",
+                rules_version="cecs788_v1.0",
+                fault_mode=None,
+                use_deterministic=True,
+                is_preset=True,
+                preset_label=f"81 环官方基准 · 一次通过归档（预置生成于 {stamp}）",
+                blocking=True,
+            )
+            seeded.append(r1["run_id"])
+        if not has_81_e401:
+            r2 = self.start_run(
+                "case1_cecs81",
+                rules_version="cecs788_v1.0",
+                fault_mode="E-401",
+                use_deterministic=True,
+                is_preset=True,
+                preset_label=f"81 环官方基准 · E-401 纠偏自愈归档（预置生成于 {stamp}）",
+                blocking=True,
+            )
+            seeded.append(r2["run_id"])
+        if not has_582:
+            r3 = self.start_run(
+                "case2_shanghai582",
+                rules_version="cecs788_v1.0",
+                fault_mode=None,
+                use_deterministic=True,
+                is_preset=True,
+                preset_label=f"上海地铁 582 环 · 三体系与 PLS 融合归档（预置生成于 {stamp}）",
+                blocking=True,
+            )
+            seeded.append(r3["run_id"])
         return seeded

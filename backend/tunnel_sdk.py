@@ -3,11 +3,36 @@
 
 from __future__ import annotations
 
+import json
 import math
 from decimal import Decimal, ROUND_HALF_UP
+from pathlib import Path
 from typing import Any
 
 _SQRT2 = math.sqrt(2.0)
+_ALLOWED_SANDBOX_FILES = frozenset({"input.json", "rules.json", "result.json"})
+
+
+def load_json_file(filename: str) -> dict[str, Any]:
+    """受控沙箱只读接口：仅允许读取当前工作目录下的 input.json 或 rules.json。"""
+    name = str(filename or "").strip()
+    if name not in ("input.json", "rules.json"):
+        raise PermissionError(f"沙箱仅允许读取 input.json 或 rules.json，拒绝访问：{name!r}")
+    fp = (Path.cwd() / name).resolve()
+    if not fp.is_relative_to(Path.cwd().resolve()):
+        raise PermissionError(f"路径越界拒绝访问：{name!r}")
+    return json.loads(fp.read_text(encoding="utf-8"))
+
+
+def save_json_file(filename: str, data: dict[str, Any]) -> None:
+    """受控沙箱写入接口：仅允许写入当前工作目录下的 result.json。"""
+    name = str(filename or "").strip()
+    if name != "result.json":
+        raise PermissionError(f"沙箱仅允许写入 result.json，拒绝写入：{name!r}")
+    fp = (Path.cwd() / name).resolve()
+    if not fp.is_relative_to(Path.cwd().resolve()):
+        raise PermissionError(f"路径越界拒绝写入：{name!r}")
+    fp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
 def round_half_up(value: float, digits: int = 0) -> float:
@@ -512,4 +537,268 @@ def fit_pls_nipals(table3_rows: list[list[float]], n_components: int = 6) -> dic
         "intercept": round(intercept_orig, 4),
         "coef": [round(v, 4) for v in coef_orig],
         "r2": round(r2, 4),
+    }
+
+
+# ---------------------------------------------------------------------------
+# 国标与三方法高层确定性原语（供 calc_oracle 与 LLM 独立生成脚本共用）
+# ---------------------------------------------------------------------------
+def grade_single_defect(
+    rec: dict[str, Any],
+    rules: dict[str, Any],
+    joint_type: str = "staggered",
+    outer_d_mm: float = 6200.0,
+) -> tuple[int, str, str]:
+    """按 T/CECS 788-2020 附录 B 对单条病害记录进行确定性定级，返回 (grade, rule_id, detail)。"""
+    tables = rules["defect_tables"]
+    dt = str(rec.get("defect_type", "")).strip().lower()
+    explicit = rec.get("explicit_grade")
+
+    if dt in ("convergence", "收敛变形", "横向收敛"):
+        val = rec.get("convergence_val")
+        unit = str(rec.get("convergence_unit") or "permille_D").strip()
+        if val is not None:
+            v = float(val)
+            val_permille = (v / outer_d_mm) * 1000.0 if unit == "mm" else v
+            tbl_key = "convergence_staggered" if joint_type == "staggered" else "convergence_straight"
+            g = classify_interval(val_permille, tables[tbl_key]["intervals"])
+            return g, tables[tbl_key]["rule_id"], f"收敛 {val_permille:.2f} ‰D → {g} 级"
+        if explicit is not None:
+            return int(explicit), "T/CECS788-B.0.8", f"收敛（显式 {explicit} 级）"
+        return 1, "T/CECS788-B.0.8", "收敛未检出异常"
+
+    if dt in ("crack", "裂缝"):
+        w = rec.get("width_mm")
+        if w is not None:
+            g = classify_interval(float(w), tables["crack_width"]["intervals"])
+            return g, "T/CECS788-B.0.1", f"裂缝宽 {float(w):.2f} mm → {g} 级"
+        if explicit is not None:
+            return int(explicit), "T/CECS788-B.0.1", f"裂缝（显式 {explicit} 级）"
+        return 1, "T/CECS788-B.0.1", "裂缝宽缺失待复核"
+
+    if dt in ("leakage", "渗漏水", "渗水"):
+        st = rec.get("leakage_state")
+        if st is not None:
+            g = max(1, min(5, int(st)))
+            return g, "T/CECS788-B.0.2", f"渗漏状态 {g} 级"
+        if explicit is not None:
+            return int(explicit), "T/CECS788-B.0.2", f"渗漏水（显式 {explicit} 级）"
+        return 2, "T/CECS788-B.0.2", "渗漏水（默认湿渍 2 级）"
+
+    if dt in ("spalling", "剥落", "剥落剥离", "剥落与露筋", "压溃"):
+        grades: list[int] = []
+        if rec.get("diameter_mm") is not None and float(rec["diameter_mm"]) > 0:
+            grades.append(classify_interval(float(rec["diameter_mm"]), tables["spalling_diameter"]["intervals"]))
+        if rec.get("depth_mm") is not None and float(rec["depth_mm"]) > 0:
+            grades.append(classify_interval(float(rec["depth_mm"]), tables["spalling_depth"]["intervals"]))
+        if rec.get("area_m2") is not None and float(rec["area_m2"]) > 0:
+            grades.append(classify_interval(float(rec["area_m2"]), tables["spalling_area"]["intervals"]))
+        if grades:
+            g = max(grades)
+            return g, "T/CECS788-B.0.3", f"剥落就高定级 → {g} 级"
+        if explicit is not None:
+            return int(explicit), "T/CECS788-B.0.3", f"剥落（显式 {explicit} 级）"
+        return 2, "T/CECS788-B.0.3", "剥落（默认 2 级）"
+
+    if dt in ("ring_opening", "环缝张开"):
+        op = rec.get("opening_mm")
+        if op is not None:
+            g = classify_interval(float(op), tables["ring_opening_ec"]["intervals"])
+            return g, "T/CECS788-B.0.9", f"环缝张开 {float(op):.2f} mm → {g} 级"
+        return int(explicit or 1), "T/CECS788-B.0.9", "环缝张开"
+
+    if dt in ("longitudinal_opening", "纵缝张开"):
+        op = rec.get("opening_mm")
+        if op is not None:
+            g = classify_interval(float(op), tables["longitudinal_opening_ep"]["intervals"])
+            return g, "T/CECS788-B.0.9", f"纵缝张开 {float(op):.2f} mm → {g} 级"
+        return int(explicit or 1), "T/CECS788-B.0.9", "纵缝张开"
+
+    if dt in ("dislocation", "错台", "接缝错台"):
+        dis = rec.get("dislocation_mm")
+        if dis is not None:
+            g = classify_interval(float(dis), tables["dislocation_f"]["intervals"])
+            return g, "T/CECS788-B.0.9", f"接缝错台 {float(dis):.2f} mm → {g} 级"
+        return int(explicit or 1), "T/CECS788-B.0.9", "接缝错台"
+
+    if dt in ("leaching", "泛碱", "泛碱析钙"):
+        g = int(explicit) if explicit is not None else 2
+        return g, "T/CECS788-B.0.2", f"渗水伴生泛碱 → {g} 级"
+
+    return int(explicit or 1), "T/CECS788-UNKNOWN", f"未知病害类型({dt})"
+
+
+def derive_summary_metrics(
+    ring_results: list[dict[str, Any]],
+    records: list[dict[str, Any]],
+    outer_d_mm: float = 6200.0,
+) -> dict[str, Any]:
+    """当台账未附带区间沉降汇总时，按公开透明规则从逐环记录聚合 TSI 与云-Copula 输入向量，并标记估算项。"""
+    n_rings = max(len(ring_results), 1)
+    conv_permille: list[float] = []
+    crack_widths: list[float] = []
+    crack_lengths: list[float] = []
+    leak_areas: list[float] = []
+    spall_diams: list[float] = []
+    spall_depths: list[float] = []
+    spall_areas: list[float] = []
+    leak_states: list[int] = []
+
+    for rec in records:
+        dt = str(rec.get("defect_type", "")).lower()
+        if dt in ("convergence", "收敛变形", "横向收敛") and rec.get("convergence_val") is not None:
+            v = float(rec["convergence_val"])
+            if str(rec.get("convergence_unit") or "permille_D") == "mm":
+                v = (v / outer_d_mm) * 1000.0
+            conv_permille.append(v)
+        elif dt in ("crack", "裂缝"):
+            if rec.get("width_mm") is not None:
+                crack_widths.append(float(rec["width_mm"]))
+            crack_lengths.append(float(rec.get("length_m") or 0.8))
+        elif dt in ("leakage", "渗漏水", "渗水"):
+            leak_areas.append(float(rec.get("area_m2") or 0.18))
+            if rec.get("leakage_state") is not None:
+                leak_states.append(int(rec["leakage_state"]))
+        elif dt in ("spalling", "剥落", "剥落剥离", "剥落与露筋", "压溃"):
+            if rec.get("diameter_mm") is not None:
+                spall_diams.append(float(rec["diameter_mm"]))
+            if rec.get("depth_mm") is not None:
+                spall_depths.append(float(rec["depth_mm"]))
+            spall_areas.append(float(rec.get("area_m2") or 0.05))
+
+    cave_p = round(sum(conv_permille) / len(conv_permille), 3) if conv_permille else 8.5
+    cave_mm = round(cave_p * outer_d_mm / 1000.0, 2)
+    area_100m2 = max((n_rings * 23.37) / 100.0, 0.1)
+    dl = round(sum(leak_areas) / area_100m2, 3)
+    dc = round(sum(crack_lengths) / area_100m2, 3)
+    ds = round(sum(spall_areas) / area_100m2, 3)
+    max_cw = max(crack_widths) if crack_widths else 0.35
+    max_cl = max(crack_lengths) if crack_lengths else 0.8
+    max_la = max(leak_areas) if leak_areas else 0.0
+    leak_pts_100m2 = round(len(leak_areas) / area_100m2, 3)
+    avg_ls = sum(leak_states) / len(leak_states) if leak_states else 0.0
+    x34 = round(max(0.1, 1.1 - 0.2 * avg_ls), 3) if avg_ls > 0 else 0.0
+    x33 = 0.5 if leak_areas else 0.0
+
+    return {
+        "is_estimated": True,
+        "estimated_fields": ["save", "sdiff_ave", "X11", "X12"],
+        "estimation_note": "输入台账未含纵向沉降监测列，TSI 与云-Copula 的累计/差异沉降按当前收敛工况采用公开缺省参数估算",
+        "tsi": {
+            "save": 32.0 if cave_p >= 9.0 else 14.0,
+            "sdiff_ave": 21.0 if cave_p >= 9.0 else 11.0,
+            "cave": cave_p,
+            "cave_unit": "permille_D",
+            "dl": dl,
+            "dc": dc,
+            "ds": ds,
+        },
+        "cloud_copula": {
+            "X11": 48.0 if cave_p >= 9.0 else 18.0,
+            "X12": 28.0 if cave_p >= 9.0 else 15.0,
+            "X21": cave_mm,
+            "X31": max_la,
+            "X32": leak_pts_100m2,
+            "X33": x33,
+            "X34": x34,
+            "X41": max_cl,
+            "X42": max_cw,
+            "X51": max(spall_diams) if spall_diams else 0.0,
+            "X52": max(spall_depths) if spall_depths else 0.0,
+        },
+    }
+
+
+def evaluate_tsi_from_permille(
+    tsi_inputs: dict[str, Any],
+    cave_permille: float,
+    rules: dict[str, Any],
+) -> dict[str, Any]:
+    """根据已完成外径换算的 cave_permille_D 计算 TSI 分值、等级与 40 组 PLS 回归。"""
+    cfg = rules["tsi"]
+    save = float(tsi_inputs.get("save", 0.0) or 0.0)
+    sdiff = float(tsi_inputs.get("sdiff_ave", 0.0) or 0.0)
+    raw_cave = float(tsi_inputs.get("cave", 0.0) or 0.0)
+    cave_unit = str(tsi_inputs.get("cave_unit") or "permille_D").strip()
+    dl = float(tsi_inputs.get("dl", 0.0) or 0.0)
+    dc = float(tsi_inputs.get("dc", 0.0) or 0.0)
+    ds = float(tsi_inputs.get("ds", 0.0) or 0.0)
+
+    unconv = round(predict_tsi_formula(save, sdiff, raw_cave, dl, dc, ds, cfg), 2) if cave_unit == "mm" else None
+    val = round(predict_tsi_formula(save, sdiff, cave_permille, dl, dc, ds, cfg), 2)
+    if val >= 4.5:
+        lbl = "1 级（极佳）"
+    elif val >= 3.5:
+        lbl = "2 级（良好）"
+    elif val >= 2.5:
+        lbl = "3 级（中等）"
+    elif val >= 1.5:
+        lbl = "4 级（较差）"
+    else:
+        lbl = "5 级（危急）"
+
+    pls_rows = [list(r) for r in cfg["paper_table3"]]
+    if tsi_inputs.get("TSR") is not None:
+        pls_rows.append([len(pls_rows) + 1, float(tsi_inputs["TSR"]), save, sdiff, cave_permille, dl, dc, ds])
+    return {
+        "tsi": val,
+        "grade_label": lbl,
+        "cave_permille_D": cave_permille,
+        "cave_input": raw_cave,
+        "cave_unit": cave_unit,
+        "unconverted_warning_tsi": unconv,
+        "pls_refit": fit_pls_nipals(pls_rows, 6),
+        "inputs": {"save": save, "sdiff_ave": sdiff, "cave_permille_D": cave_permille, "dl": dl, "dc": dc, "ds": ds},
+    }
+
+
+def evaluate_cloud_copula_bundle(cc_inputs: dict[str, Any], rules: dict[str, Any]) -> dict[str, Any]:
+    """完整执行正态云（含 X5 剥落与最差级尾端截断）+ Gaussian Copula + D-S 证据融合。"""
+    cfg = rules["cloud_copula"]
+    levels, table, specs = cfg["levels"], cfg["accumulation_table"], cfg["indicators"]
+    mems = {
+        k: cloud_membership(
+            float(cc_inputs.get(k, 0.0) or 0.0),
+            sp["ex"],
+            sp["en"],
+            bool(sp.get("zero_absent")),
+            bool(sp.get("descending")),
+            True,
+        )
+        for k, sp in specs.items()
+    }
+    sec_out: dict[str, Any] = {}
+    masses: list[list[float]] = []
+    for sec in cfg["secondary"]:
+        vecs = [mems[k] for k in sec["indicators"]]
+        if len(vecs) == 1:
+            cells = [((i + 1,), vecs[0][i]) for i in range(5)]
+        elif len(vecs) == 2 and sec["copula"] == "gaussian" and abs(float(sec["theta"])) > 1e-12:
+            mat = gaussian_cdf_2d(vecs[0], vecs[1], float(sec["theta"]))
+            cells = [((i + 1, j + 1), mat[i][j]) for i in range(5) for j in range(5)]
+        elif len(vecs) == 2:
+            cells = [((i + 1, j + 1), vecs[0][i] * vecs[1][j]) for i in range(5) for j in range(5)]
+        else:
+            cells = gaussian_cdf_independent(vecs)
+        mass, th = secondary_mass(accumulate_evidence(cells, table, 5))
+        sec_out[sec["key"]] = {
+            "name": sec["name"],
+            "indicators": sec["indicators"],
+            "mass": [round(v, 4) for v in mass],
+            "theta_mass": round(th, 4),
+        }
+        masses.append(mass + [th])
+    fused_raw, ks = dempster_fuse(masses)
+    fused = normalize_singletons(fused_raw)
+    best = max(range(len(fused)), key=lambda i: fused[i])
+    return {
+        "inputs": {k: float(cc_inputs.get(k, 0.0) or 0.0) for k in specs},
+        "memberships": {k: [round(v, 4) for v in v_l] for k, v_l in mems.items()},
+        "secondary": sec_out,
+        "fused": [round(v, 4) for v in fused],
+        "level_index": best + 1,
+        "level": levels[best],
+        "level_desc": cfg["level_desc"][levels[best]],
+        "conflicts": [round(k, 4) for k in ks],
+        "high_conflict_warning": (max(ks) if ks else 0.0) > 0.5,
     }

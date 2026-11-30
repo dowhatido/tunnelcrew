@@ -305,14 +305,16 @@ def evaluate_all(input_payload: dict[str, Any], rules: dict[str, Any]) -> dict[s
     op_measure = rules["measures"]["operation_511"]["rows"][str(interval_level)]
     maint_summary = maint_rows[str(interval_level)]
 
-    # 跨方法计算（TSI 与云-Copula）：优先使用数据集提供的区间汇总指标，否则由逐环病害聚合估算
-    summary_metrics = input_payload.get("summary_metrics") or _derive_summary_metrics(ring_results, records, outer_d_mm)
+    # 跨方法计算（TSI 与云-Copula）：优先使用数据集提供的区间汇总指标，否则按 sdk 公开规则聚合估算并标记透明说明
+    summary_metrics = input_payload.get("summary_metrics") or sdk.derive_summary_metrics(ring_results, records, outer_d_mm)
     tsi_res = evaluate_tsi(summary_metrics["tsi"], rules, outer_d_mm=outer_d_mm)
     cc_res = evaluate_cloud_copula(summary_metrics["cloud_copula"], rules)
 
     return {
         "rules_version": rules["version"],
         "ring_count": len(ring_results),
+        "outer_diameter_mm": outer_d_mm,
+        "ring_width_mm": ring_w_mm,
         "ring_results": ring_results,
         "countermeasure_sections": countermeasure_sections,
         "section_level": section_level,
@@ -320,6 +322,8 @@ def evaluate_all(input_payload: dict[str, Any], rules: dict[str, Any]) -> dict[s
         "redline_triggered": bool(redline_hits),
         "redline_hits": redline_hits,
         "unknown_defects": unknown_defects,
+        "summary_estimated": bool(summary_metrics.get("is_estimated")),
+        "summary_estimation_note": str(summary_metrics.get("estimation_note") or ""),
         "measures": {
             "maintenance_510": maint_summary,
             "operation_511": op_measure,

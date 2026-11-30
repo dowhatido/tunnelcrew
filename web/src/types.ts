@@ -77,6 +77,9 @@ export interface VisionEvidence {
   confirm_reasons: string[];
   status: 'UPLOADED' | 'ANALYZING' | 'AUTO_ACCEPTED' | 'PENDING_CONFIRM' | 'CONFIRMED' | 'REJECTED';
   title_zh?: string;
+  ledger_code?: string | null;
+  confirmed_at?: string | null;
+  confirm_note?: string | null;
 }
 
 export interface RingDefectItem {
@@ -121,6 +124,8 @@ export interface CountermeasureSection {
 export interface EvalResultBundle {
   rules_version: string;
   ring_count: number;
+  outer_diameter_mm?: number;
+  ring_width_mm?: number;
   ring_results: RingEvalResult[];
   countermeasure_sections: CountermeasureSection[];
   section_level: number;
@@ -128,6 +133,8 @@ export interface EvalResultBundle {
   redline_triggered: boolean;
   redline_hits: RedlineHit[];
   unknown_defects?: Array<{ ring_id: number; defect_type: string; note?: string }>;
+  summary_estimated?: boolean;
+  summary_estimation_note?: string;
   measures?: {
     maintenance_510?: { action?: string; timing?: string; [k: string]: unknown };
     operation_511?: { measure?: string; desc?: string; action?: string; [k: string]: unknown };
@@ -148,6 +155,13 @@ export interface EvalResultBundle {
       cave_input?: number;
       cave_unit?: string;
       unconverted_warning_tsi?: number | null;
+      pls_refit?: {
+        n_samples: number;
+        n_components: number;
+        intercept: number;
+        coef: number[];
+        r2: number;
+      };
       inputs?: Record<string, number>;
     };
     cloud_copula?: {
@@ -181,8 +195,10 @@ export interface RunSummaryMetrics {
   grade_5_section?: string | null;
   tsi?: number | null;
   cloud_copula_level?: string | null;
+  cloud_copula_top?: number | null;
   redline_triggered?: boolean;
   verify_passed?: boolean;
+  result_sha256?: string;
 }
 
 export interface RunSummary {
@@ -193,7 +209,7 @@ export interface RunSummary {
   rules_version: string;
   status: string;
   rounds: number;
-  fault_mode?: string;
+  fault_mode?: string | null;
   started_at: string;
   ended_at?: string | null;
   duration_s?: number | null;
@@ -201,6 +217,10 @@ export interface RunSummary {
   is_preset?: number | boolean;
   preset_label?: string | null;
   summary?: RunSummaryMetrics;
+  error_code?: string | null;
+  error_message?: string | null;
+  reviews?: ReviewDecisionItem[];
+  vision_items?: VisionEvidence[];
 }
 
 export interface ReportAnchor {
@@ -249,6 +269,8 @@ export interface TraceEntry {
   trace_id: string;
   scope?: string;
   ring_id?: number;
+  start_ring?: number;
+  end_ring?: number;
   label?: string;
   value: string | number;
   formula?: string;
@@ -265,6 +287,8 @@ export interface TraceEntry {
   llm_calls?: LlmCallAudit[];
   event_seqs?: number[];
   photos?: VisionEvidence[];
+  defects?: RingDefectItem[];
+  redlines?: RedlineHit[];
 }
 
 export interface TraceResponse {
@@ -272,7 +296,7 @@ export interface TraceResponse {
   rules_version?: string;
   traces: Record<string, TraceEntry>;
   code_lines?: string[];
-  anchors?: Record<string, { start_line: number; end_line: number }>;
+  anchors?: Array<{ rule_id: string; start_line: number; end_line: number; snippet?: string }>;
 }
 
 export interface CodeRevisionItem {
@@ -280,9 +304,9 @@ export interface CodeRevisionItem {
   round: number;
   code_text: string;
   line_count: number;
-  rule_anchors?: Record<string, unknown>;
+  rule_anchors?: Array<{ rule_id: string; start_line: number; end_line: number }>;
   ast_passed: boolean;
-  ast_errors?: string[];
+  ast_errors?: Array<string | { line?: number; kind?: string; message?: string }>;
   diff_from_prev?: string;
   exit_code?: number | null;
   exec_ms?: number | null;
@@ -336,6 +360,9 @@ export interface ProviderItem {
   status: string;
   last_probe_at?: string | null;
   last_probe_msg?: string | null;
+  circuit_open?: boolean;
+  circuit_remaining_s?: number;
+  consecutive_failures?: number;
 }
 
 export type RoleOverrideValue = string | { provider_id: string; model?: string } | null;
@@ -344,9 +371,71 @@ export interface ProvidersResponse {
   default_provider_id: string;
   providers: ProviderItem[];
   role_overrides: Record<string, RoleOverrideValue>;
+  fallback_order?: string[];
+  token_budget_per_run?: number;
   updated_at?: string;
   cleared_old_key?: boolean;
   message?: string;
+}
+
+export interface PlsRefitFeatureRow {
+  key: string;
+  label: string;
+  unit: string;
+  input_val: number | null;
+  coef_40: number;
+  coef_41: number | null;
+  delta_coef: number | null;
+}
+
+export interface PlsRefitFit {
+  n_samples: number;
+  n_components: number;
+  intercept: number;
+  coef: number[];
+  r2: number;
+}
+
+export interface PlsRefitResponse {
+  rules_version: string;
+  extra_tsr: number | null;
+  inputs: Record<string, number> | null;
+  baseline_40: PlsRefitFit;
+  refit_41: PlsRefitFit | null;
+  predicted_tsi_40: number | null;
+  predicted_tsi_41: number | null;
+  delta_r2: number | null;
+  delta_intercept: number | null;
+  features: PlsRefitFeatureRow[];
+}
+
+export interface StabilityBenchmarkEntry {
+  trial: number;
+  run_id: string;
+  status: string;
+  duration_s: number;
+  interval_level: number | null;
+  tsi: number | null;
+  cloud_copula_level: string | null;
+  grade_5_section: string | null;
+  result_sha256: string;
+}
+
+export interface StabilityBenchmarkResponse {
+  dataset_id: string;
+  dataset_name: string;
+  rules_version: string;
+  repeats: number;
+  all_identical: boolean;
+  unique_hash_count: number;
+  max_ring_mismatch: number;
+  total_duration_s: number;
+  runs: StabilityBenchmarkEntry[];
+  benchmark_reference: {
+    paper: string;
+    baseline_finding: string;
+    tunnelcrew_finding: string;
+  };
 }
 
 export interface ProbeResponse {

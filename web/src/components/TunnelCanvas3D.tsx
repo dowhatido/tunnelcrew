@@ -1,6 +1,7 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { DEFECT_TYPE_LABELS } from '../constants';
 import type {
   CountermeasureSection,
   GradeFilter,
@@ -16,6 +17,7 @@ const R_IN = 2.74;
 const R_OUT = 3.10;
 const SEG_COUNT = 6;
 const SEG_CODES = ['F', 'L1', 'B1', 'B2', 'B3', 'L2'] as const;
+const MAX_3D_WINDOW = 120;
 
 const BLOCK_ANGLES: Record<string, number> = {
   F: 1.38,
@@ -26,22 +28,32 @@ const BLOCK_ANGLES: Record<string, number> = {
   B3: -0.82,
 };
 
+// Medical CT contrast palette: healthy rings recede cool & dark; severe rings & redlines pop cleanly
 const GRADE_SOLID_HEX: Record<number, number> = {
-  0: 0x222c38,
-  1: 0x25323d,
-  2: 0x243a47,
-  3: 0x4b3c25,
-  4: 0x573124,
-  5: 0x592228,
+  0: 0x243144,
+  1: 0x1a2b2c,
+  2: 0x192b37,
+  3: 0x453620,
+  4: 0x5c2e1f,
+  5: 0x671d26,
 };
 
 const GRADE_PT_HEX: Record<number, number> = {
-  0: 0x6f8ca8,
-  1: 0x7a9bb8,
-  2: 0x5ca4b8,
-  3: 0xdca144,
-  4: 0xe67746,
-  5: 0xff4f5a,
+  0: 0x7da7d6,
+  1: 0x3b6e64,
+  2: 0x36667d,
+  3: 0xd69736,
+  4: 0xf26b36,
+  5: 0xff3b47,
+};
+
+const GRADE_PT_GAIN: Record<number, number> = {
+  0: 0.96,
+  1: 0.56,
+  2: 0.56,
+  3: 0.84,
+  4: 1.12,
+  5: 1.24,
 };
 
 interface CvTargetItem {
@@ -78,6 +90,7 @@ export interface TunnelCanvas3DProps {
   onSelectRing: (ringId: number, blockId?: string) => void;
   onSelectCvBox: (ringId: number, photoId?: string, severity?: string) => void;
   onWebGLUnavailable: () => void;
+  onWindowRangeChange?: (startRing: number, endRing: number) => void;
 }
 
 function createArcSegmentGeometry(
@@ -131,19 +144,59 @@ function matchesFilter(grade: number, isRedline: boolean, filter: GradeFilter): 
   return true;
 }
 
-function buildCvTargets(
+function computeWindowRings(
   allRings: number[],
+  selectedRingId: number | null,
+  prevStartIdx: number
+): { windowRings: number[]; startIdx: number } {
+  const safe = allRings.length > 0 ? allRings : Array.from({ length: 81 }, (_, i) => 100 + i);
+  if (safe.length <= 140) {
+    return { windowRings: safe, startIdx: 0 };
+  }
+  const maxStart = Math.max(0, safe.length - MAX_3D_WINDOW);
+  const clampedPrev = Math.min(Math.max(0, prevStartIdx), maxStart);
+
+  if (selectedRingId !== null) {
+    const selIdx = safe.indexOf(selectedRingId);
+    if (selIdx !== -1) {
+      // Keep current window stable if selected ring is comfortably inside it
+      const margin = 12;
+      const insideStart = clampedPrev === 0 ? 0 : clampedPrev + margin;
+      const insideEnd =
+        clampedPrev >= maxStart
+          ? safe.length - 1
+          : clampedPrev + MAX_3D_WINDOW - 1 - margin;
+      if (selIdx >= insideStart && selIdx <= insideEnd) {
+        return {
+          windowRings: safe.slice(clampedPrev, clampedPrev + MAX_3D_WINDOW),
+          startIdx: clampedPrev,
+        };
+      }
+      const nextStart = Math.min(maxStart, Math.max(0, selIdx - Math.floor(MAX_3D_WINDOW / 2)));
+      return {
+        windowRings: safe.slice(nextStart, nextStart + MAX_3D_WINDOW),
+        startIdx: nextStart,
+      };
+    }
+  }
+  return {
+    windowRings: safe.slice(clampedPrev, clampedPrev + MAX_3D_WINDOW),
+    startIdx: clampedPrev,
+  };
+}
+
+function buildCvTargets(
+  visibleRings: number[],
   ringResults: RingEvalResult[],
   anomalyRings: number[],
   redlineHits: RedlineHit[],
   visionItems: VisionEvidence[]
 ): CvTargetItem[] {
-  const ringSet = new Set(allRings);
-  const resByRing = new Map(ringResults.map((r) => [r.ring_id, r]));
+  const ringSet = new Set(visibleRings);
   const targets: CvTargetItem[] = [];
   const usedRings = new Set<number>();
 
-  // 1. Live E-401 anomaly rings take top priority
+  // 1. Live self-healing anomaly rings take top priority
   for (const rid of anomalyRings) {
     if (!ringSet.has(rid) || usedRings.has(rid)) continue;
     usedRings.add(rid);
@@ -152,29 +205,27 @@ function buildCvTargets(
       ringId: rid,
       blockId: 'L1',
       angle: rid % 2 === 0 ? 0.65 : 1.38,
-      label: 'E-401 偏差',
-      metric: `R${rid} · 舍入错判`,
-      sub: '第 1 轮误判 4 级 · 基准应为 5 级',
+      label: '验算偏差拦截',
+      metric: `第 ${rid} 环`,
+      sub: '第 1 轮舍入错判 · 已打回重写',
       severity: 'anomaly',
       boxW: 1.56,
       boxH: 1.12,
     });
   }
 
-  // 2. Real analyzed vision items (HITL amber or confirmed crimson)
+  // 2. Real analyzed vision items (skip rejected items)
   for (const item of visionItems) {
+    if (item.status === 'REJECTED') continue;
     if (!ringSet.has(item.ring_id) || usedRings.has(item.ring_id)) continue;
     usedRings.add(item.ring_id);
     const isPending = item.status === 'PENDING_CONFIRM' || item.needs_confirm;
     const confPct = Math.round((item.confidence || 0) * 100);
-    const catTag =
-      item.defect_type === 'leakage'
-        ? `LEAKAGE ${(item.confidence || 0.62).toFixed(2)}`
-        : item.defect_type === 'spalling'
-        ? `SPALL ${(item.confidence || 0.9).toFixed(2)}`
-        : `CRACK ${(item.confidence || 0.92).toFixed(2)}`;
-    const widthStr = item.measurements?.width_mm
-      ? `w=${item.measurements.width_mm.toFixed(1)}mm`
+    const zhType = item.defect_type_zh || DEFECT_TYPE_LABELS[item.defect_type] || '病害影像';
+    const measureStr = item.measurements?.width_mm
+      ? `宽 ${item.measurements.width_mm.toFixed(1)}mm`
+      : item.measurements?.area_m2
+      ? `面积 ${item.measurements.area_m2.toFixed(2)}㎡`
       : item.mm_per_pixel == null
       ? '无标尺'
       : `置信 ${confPct}%`;
@@ -183,17 +234,21 @@ function buildCvTargets(
       ringId: item.ring_id,
       blockId: item.block_id || 'F',
       angle: BLOCK_ANGLES[item.block_id] ?? 1.38,
-      label: item.redline_flags?.length ? `5.0.12 ${item.redline_flags[0]}` : catTag,
-      metric: `${widthStr} · R${item.ring_id}-${item.block_id || 'F'}`,
-      sub: isPending ? '低置信 · 待人工复核' : item.defect_type_zh || '视觉识别已确认',
+      label: item.redline_flags?.length ? `安全红线 ${item.redline_flags[0]}` : `${zhType} ${confPct}%`,
+      metric: `${measureStr} · 第 ${item.ring_id} 环 ${item.block_id || 'F'}`,
+      sub: isPending
+        ? '需工程师人工复核'
+        : item.ledger_code
+        ? `台账 ${item.ledger_code} 已确认`
+        : '视觉测量已确认',
       severity: isPending ? 'amber' : 'critical',
       photoId: item.photo_id,
-      boxW: 1.58,
+      boxW: 1.56,
       boxH: 1.12,
     });
   }
 
-  // 3. Real 5.0.12 redlines
+  // 3. Real 5.0.12 redlines from verified evaluation
   for (const hit of redlineHits) {
     if (!ringSet.has(hit.ring_id) || usedRings.has(hit.ring_id)) continue;
     usedRings.add(hit.ring_id);
@@ -202,64 +257,39 @@ function buildCvTargets(
       ringId: hit.ring_id,
       blockId: hit.block_id || 'F',
       angle: BLOCK_ANGLES[hit.block_id] ?? 0.35,
-      label: `5.0.12 ${hit.code}`,
-      metric: `安全红线 · R${hit.ring_id}-${hit.block_id || 'F'}`,
+      label: `5.0.12 红线 ${hit.code}`,
+      metric: `第 ${hit.ring_id} 环 ${hit.block_id || 'F'}`,
       sub: '强制 4 级以上管控',
       severity: 'critical',
-      boxW: 1.58,
-      boxH: 1.16,
+      boxW: 1.56,
+      boxH: 1.14,
     });
   }
 
-  // 4. Representative high-severity rings from active dataset (spaced cleanly along tunnel)
-  const preferredCandidates =
-    ringSet.has(112) && ringSet.has(144)
-      ? [
-          { rid: 126, block: 'B1', angle: -0.22, label: 'CRACK 0.91', metric: 'w=1.4mm · R126-B1', sub: '5 级大修核心区段', sev: 'critical' as const },
-          { rid: 144, block: 'F', angle: 1.38, label: 'LEAKAGE 0.62', metric: '无标尺 · R144-F', sub: '低置信 · 待人工复核', sev: 'amber' as const, photoId: 'P06' },
-          { rid: 112, block: 'L1', angle: 0.65, label: 'CRACK 0.96', metric: 'w=2.1mm · R112-L1', sub: 'THIR 4+0.5=4.5 → 5 级', sev: 'critical' as const, photoId: 'P01' },
-          { rid: 152, block: 'F', angle: 0.35, label: '5.0.12 RL-3', metric: '剥落露筋 · R152-F', sub: '安全红线 · 强制 ≥4 级', sev: 'critical' as const, photoId: 'P07' },
-        ]
-      : [];
-
-  for (const c of preferredCandidates) {
-    if (targets.length >= 5) break;
-    if (!ringSet.has(c.rid) || usedRings.has(c.rid)) continue;
-    usedRings.add(c.rid);
-    const rr = resByRing.get(c.rid);
-    targets.push({
-      id: `cv-pref-${c.rid}`,
-      ringId: c.rid,
-      blockId: c.block,
-      angle: c.angle,
-      label: c.label,
-      metric: c.metric,
-      sub: rr ? `THIR ${rr.thir} 级 · ${c.sub}` : c.sub,
-      severity: c.sev,
-      photoId: c.photoId,
-      boxW: 1.52,
-      boxH: 1.10,
-    });
-  }
-
-  // Fallback for non-81 datasets (e.g., 582-ring or 24-ring redline): pick up to 4 well-spaced severe rings
-  if (targets.length < 3 && ringResults.length > 0) {
-    const severe = ringResults.filter((r) => r.thir >= 4 || r.redline_triggered);
-    const stride = Math.max(1, Math.floor(severe.length / 4));
+  // 4. Real high-severity rings from evaluated results (NEVER fabricate boxes before evaluation)
+  if (targets.length < 4 && ringResults.length > 0) {
+    const severe = ringResults.filter(
+      (r) => ringSet.has(r.ring_id) && (r.thir >= 4 || r.redline_triggered) && !usedRings.has(r.ring_id)
+    );
+    const need = Math.max(0, 4 - targets.length);
+    const stride = need > 0 ? Math.max(1, Math.floor(severe.length / need)) : 1;
     for (let i = 0; i < severe.length && targets.length < 4; i += stride) {
       const r = severe[i];
       if (usedRings.has(r.ring_id)) continue;
       usedRings.add(r.ring_id);
-      const topDef = r.defects[0];
+      const topDef = [...r.defects].sort((a, b) => b.grade - a.grade)[0];
       const blk = topDef?.block_id || 'L1';
+      const defLabel = topDef
+        ? DEFECT_TYPE_LABELS[topDef.defect_type] || `${r.thir} 级病害`
+        : `${r.thir} 级重点环`;
       targets.push({
-        id: `cv-auto-${r.ring_id}`,
+        id: `cv-eval-${r.ring_id}`,
         ringId: r.ring_id,
         blockId: blk,
         angle: BLOCK_ANGLES[blk] ?? (targets.length % 2 === 0 ? -0.22 : 1.32),
-        label: r.redline_triggered ? '5.0.12 红线' : `DEFECT · ${r.thir} 级`,
-        metric: `R${r.ring_id}-${blk}`,
-        sub: topDef?.detail ? topDef.detail.slice(0, 20) : `THIR ${r.thir} 级`,
+        label: r.redline_triggered ? '5.0.12 安全红线' : `${defLabel} · ${r.thir} 级`,
+        metric: `第 ${r.ring_id} 环 ${blk} 块`,
+        sub: topDef?.detail ? topDef.detail.slice(0, 22) : `单环综合等级 ${r.thir} 级`,
         severity: r.thir >= 5 || r.redline_triggered ? 'critical' : 'amber',
         boxW: 1.48,
         boxH: 1.08,
@@ -353,20 +383,36 @@ export const TunnelCanvas3D: React.FC<TunnelCanvas3DProps> = ({
   onSelectRing,
   onSelectCvBox,
   onWebGLUnavailable,
+  onWindowRangeChange,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const hudRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<EngineContext | null>(null);
+  const prevWindowStartRef = useRef<number>(0);
 
   const onSelectRingRef = useRef(onSelectRing);
   const onSelectCvBoxRef = useRef(onSelectCvBox);
   const onWebGLUnavailableRef = useRef(onWebGLUnavailable);
+  const onWindowRangeChangeRef = useRef(onWindowRangeChange);
   onSelectRingRef.current = onSelectRing;
   onSelectCvBoxRef.current = onSelectCvBox;
   onWebGLUnavailableRef.current = onWebGLUnavailable;
+  onWindowRangeChangeRef.current = onWindowRangeChange;
 
-  // Mount WebGL ONCE — zero destruction/recreation on UI state transitions!
+  const { windowRings, startIdx } = useMemo(
+    () => computeWindowRings(allRings, selectedRingId, prevWindowStartRef.current),
+    [allRings, selectedRingId]
+  );
+
+  useEffect(() => {
+    prevWindowStartRef.current = startIdx;
+    if (windowRings.length > 0) {
+      onWindowRangeChangeRef.current?.(windowRings[0], windowRings[windowRings.length - 1]);
+    }
+  }, [startIdx, windowRings]);
+
+  // Mount WebGL ONCE — zero destruction/recreation on UI state transitions
   useEffect(() => {
     const container = containerRef.current;
     const canvas = canvasRef.current;
@@ -386,8 +432,8 @@ export const TunnelCanvas3D: React.FC<TunnelCanvas3DProps> = ({
       return;
     }
 
-    const w0 = Math.max(window.innerWidth, 1280);
-    const h0 = Math.max(window.innerHeight, 720);
+    const w0 = Math.max(container.clientWidth || window.innerWidth, 640);
+    const h0 = Math.max(container.clientHeight || window.innerHeight, 480);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.setSize(w0, h0, false);
     renderer.setClearColor(0x090b0f, 1);
@@ -395,7 +441,7 @@ export const TunnelCanvas3D: React.FC<TunnelCanvas3DProps> = ({
     renderer.toneMappingExposure = 1.12;
 
     const scene = new THREE.Scene();
-    scene.fog = new THREE.FogExp2(0x090b0f, 0.014);
+    scene.fog = new THREE.FogExp2(0x090b0f, 0.0115);
 
     const camera = new THREE.PerspectiveCamera(36, w0 / h0, 0.2, 340);
     camera.position.set(21.5, 6.4, 44.5);
@@ -408,25 +454,24 @@ export const TunnelCanvas3D: React.FC<TunnelCanvas3DProps> = ({
     controls.maxPolarAngle = Math.PI * 0.56;
     controls.target.set(-4.2, -0.45, 7.5);
 
-    // Three-point architectural studio lighting + bore practical lights
-    scene.add(new THREE.HemisphereLight(0xb8d0ee, 0x141923, 0.74));
-    const keyLight = new THREE.DirectionalLight(0xeef5ff, 1.48);
+    scene.add(new THREE.HemisphereLight(0xb8d0ee, 0x141923, 0.72));
+    const keyLight = new THREE.DirectionalLight(0xeef5ff, 1.44);
     keyLight.position.set(22, 26, 28);
     scene.add(keyLight);
 
-    const rimLight = new THREE.DirectionalLight(0x5b9cff, 0.98);
+    const rimLight = new THREE.DirectionalLight(0x5b9cff, 0.94);
     rimLight.position.set(-24, 14, -22);
     scene.add(rimLight);
 
-    const underFill = new THREE.DirectionalLight(0x3a4d66, 0.50);
+    const underFill = new THREE.DirectionalLight(0x3a4d66, 0.48);
     underFill.position.set(6, -12, 10);
     scene.add(underFill);
 
-    const boreLight1 = new THREE.PointLight(0x7db3ff, 1.9, 44, 1.5);
+    const boreLight1 = new THREE.PointLight(0x7db3ff, 1.8, 44, 1.5);
     boreLight1.position.set(0, 1.2, 28);
     scene.add(boreLight1);
 
-    const boreLight2 = new THREE.PointLight(0x9ec5ff, 1.5, 48, 1.5);
+    const boreLight2 = new THREE.PointLight(0x9ec5ff, 1.4, 48, 1.5);
     boreLight2.position.set(0, 1.2, -12);
     scene.add(boreLight2);
 
@@ -497,13 +542,13 @@ export const TunnelCanvas3D: React.FC<TunnelCanvas3DProps> = ({
           ctx.moveCamera(
             new THREE.Vector3(21.5, 6.4, anchorZ + spanZ * 0.84),
             new THREE.Vector3(-4.2, -0.45, anchorZ),
-            instant ? 0 : 680
+            instant ? 0 : 620
           );
         } else {
           ctx.moveCamera(
-            new THREE.Vector3(19.5, 6.2, anchorZ + spanZ * 0.74),
-            new THREE.Vector3(2.4, -0.35, anchorZ - 1.0),
-            instant ? 0 : 580
+            new THREE.Vector3(18.8, 5.9, anchorZ + spanZ * 0.72),
+            new THREE.Vector3(0.2, -0.35, anchorZ - 1.5),
+            instant ? 0 : 520
           );
         }
       },
@@ -515,31 +560,31 @@ export const TunnelCanvas3D: React.FC<TunnelCanvas3DProps> = ({
           ctx.selectionGroup.visible = true;
         }
         ctx.moveCamera(
-          new THREE.Vector3(13.2, 4.1, z + 11.2),
-          new THREE.Vector3(0.4, 0.1, z - 0.8),
-          instant ? 0 : 480
+          new THREE.Vector3(12.8, 4.0, z + 11.0),
+          new THREE.Vector3(0.2, 0.1, z - 0.8),
+          instant ? 0 : 440
         );
       },
       syncMode() {
         if (!ctx.solidMat || !ctx.seamMat || !ctx.ptMat) return;
         if (ctx.viewMode === 'particle') {
-          ctx.solidMat.opacity = 0.07;
+          ctx.solidMat.opacity = 0.06;
           ctx.solidMat.depthWrite = false;
-          ctx.seamMat.opacity = 0.28;
+          ctx.seamMat.opacity = 0.24;
           ctx.ptMat.uniforms.uOpacity.value = 1.0;
           ctx.ptMat.uniforms.uSizeScale.value = 1.24;
         } else if (ctx.viewMode === 'solid') {
           ctx.solidMat.opacity = 0.94;
           ctx.solidMat.depthWrite = true;
           ctx.seamMat.opacity = 0.34;
-          ctx.ptMat.uniforms.uOpacity.value = 0.22;
+          ctx.ptMat.uniforms.uOpacity.value = 0.20;
           ctx.ptMat.uniforms.uSizeScale.value = 0.72;
         } else {
-          ctx.solidMat.opacity = 0.34;
+          ctx.solidMat.opacity = ctx.isEntryView ? 0.44 : 0.32;
           ctx.solidMat.depthWrite = false;
-          ctx.seamMat.opacity = 0.24;
+          ctx.seamMat.opacity = ctx.isEntryView ? 0.34 : 0.22;
           ctx.ptMat.uniforms.uOpacity.value = 0.96;
-          ctx.ptMat.uniforms.uSizeScale.value = 1.15;
+          ctx.ptMat.uniforms.uSizeScale.value = ctx.isEntryView ? 1.22 : 1.14;
         }
       },
       syncColors() {
@@ -556,7 +601,9 @@ export const TunnelCanvas3D: React.FC<TunnelCanvas3DProps> = ({
           if (ctx.anomalySet.has(meta.ringId)) {
             c.setHex(0x8a4a24);
           } else if (!ok) {
-            c.setHex(0x141922);
+            c.setHex(0x11151d);
+          } else if (isRl) {
+            c.setHex(0x6d1b28);
           } else {
             c.setHex(GRADE_SOLID_HEX[g] ?? GRADE_SOLID_HEX[0]);
           }
@@ -570,18 +617,18 @@ export const TunnelCanvas3D: React.FC<TunnelCanvas3DProps> = ({
           const isRl = ctx.redlineSet.has(rid);
           const ok = matchesFilter(g, isRl, ctx.filterGrade);
           if (ctx.anomalySet.has(rid)) {
-            ptArr[i * 3] = 0.96;
+            ptArr[i * 3] = 0.98;
             ptArr[i * 3 + 1] = 0.56;
-            ptArr[i * 3 + 2] = 0.24;
-          } else if (!ok) {
-            ptArr[i * 3] = 0.14;
-            ptArr[i * 3 + 1] = 0.17;
             ptArr[i * 3 + 2] = 0.22;
+          } else if (!ok) {
+            ptArr[i * 3] = 0.10;
+            ptArr[i * 3 + 1] = 0.13;
+            ptArr[i * 3 + 2] = 0.18;
           } else {
-            const hex = GRADE_PT_HEX[g] ?? GRADE_PT_HEX[0];
+            const hex = isRl ? 0xff3b47 : (GRADE_PT_HEX[g] ?? GRADE_PT_HEX[0]);
+            const gain = isRl ? 1.24 : (GRADE_PT_GAIN[g] ?? 0.62);
             ptC.setHex(hex);
-            // Preserve per-point brightness modulation stored in ptBaseColors[i]
-            const lum = ctx.ptBaseColors[i] || 0.85;
+            const lum = (ctx.ptBaseColors[i] || 0.85) * gain;
             ptArr[i * 3] = Math.min(1, ptC.r * lum);
             ptArr[i * 3 + 1] = Math.min(1, ptC.g * lum);
             ptArr[i * 3 + 2] = Math.min(1, ptC.b * lum);
@@ -595,10 +642,12 @@ export const TunnelCanvas3D: React.FC<TunnelCanvas3DProps> = ({
           ctx.sectionBracket.geometry.dispose();
           ctx.sectionBracket = null;
         }
-        const g5 = sections.find((s) => s.grade === 5) || sections[0];
-        if (!g5) return;
-        const zA = ctx.ringZMap.get(g5.start_ring);
-        const zB = ctx.ringZMap.get(g5.end_ring);
+        // Only highlight severe sections (grade >= 4); never mark Grade 1-3 as critical
+        const severeSection =
+          sections.find((s) => s.grade === 5) ?? sections.find((s) => s.grade === 4);
+        if (!severeSection) return;
+        const zA = ctx.ringZMap.get(severeSection.start_ring);
+        const zB = ctx.ringZMap.get(severeSection.end_ring);
         if (zA === undefined || zB === undefined) return;
         const pts = [
           new THREE.Vector3(3.65, -3.48, zA + RING_WIDTH * 0.5),
@@ -608,13 +657,17 @@ export const TunnelCanvas3D: React.FC<TunnelCanvas3DProps> = ({
         ];
         ctx.sectionBracket = new THREE.Line(
           new THREE.BufferGeometry().setFromPoints(pts),
-          new THREE.LineBasicMaterial({ color: g5.grade === 5 ? 0xe5484d : 0xd4963a, transparent: true, opacity: 0.72 })
+          new THREE.LineBasicMaterial({
+            color: severeSection.grade === 5 ? 0xe5484d : 0xdf6b3b,
+            transparent: true,
+            opacity: 0.78,
+          })
         );
         tunnelGroup.add(ctx.sectionBracket);
       },
       syncCvDom(targets) {
         ctx.cvTargets = targets;
-        hud.innerHTML = '';
+        hud.replaceChildren();
         ctx.cvDomMap.clear();
         for (const t of targets) {
           const btn = document.createElement('button');
@@ -625,19 +678,34 @@ export const TunnelCanvas3D: React.FC<TunnelCanvas3DProps> = ({
           btn.dataset.severity = t.severity;
           btn.dataset.selected = t.ringId === ctx.selectedRingId ? 'true' : 'false';
           btn.setAttribute('aria-label', `${t.label} ${t.metric}`);
-          btn.innerHTML = `
-            <span class="cv-corner tl"></span>
-            <span class="cv-corner tr"></span>
-            <span class="cv-corner bl"></span>
-            <span class="cv-corner br"></span>
-            <span class="cv-cross"></span>
-            <span class="cv-tag">
-              <span class="cv-tag-dot"></span>
-              <span class="cv-tag-name">${t.label}</span>
-              <span class="cv-tag-meta">${t.metric}</span>
-            </span>
-            <span class="cv-sub">${t.sub}</span>
-          `;
+
+          for (const cls of ['tl', 'tr', 'bl', 'br']) {
+            const cEl = document.createElement('span');
+            cEl.className = `cv-corner ${cls}`;
+            btn.appendChild(cEl);
+          }
+          const cross = document.createElement('span');
+          cross.className = 'cv-cross';
+          btn.appendChild(cross);
+
+          const tag = document.createElement('span');
+          tag.className = 'cv-tag';
+          const dot = document.createElement('span');
+          dot.className = 'cv-tag-dot';
+          const nameEl = document.createElement('span');
+          nameEl.className = 'cv-tag-name';
+          nameEl.textContent = t.label;
+          const metaEl = document.createElement('span');
+          metaEl.className = 'cv-tag-meta';
+          metaEl.textContent = t.metric;
+          tag.append(dot, nameEl, metaEl);
+          btn.appendChild(tag);
+
+          const subEl = document.createElement('span');
+          subEl.className = 'cv-sub';
+          subEl.textContent = t.sub;
+          btn.appendChild(subEl);
+
           btn.addEventListener('click', (e) => {
             e.stopPropagation();
             ctx.focusRing(t.ringId);
@@ -648,7 +716,6 @@ export const TunnelCanvas3D: React.FC<TunnelCanvas3DProps> = ({
         }
       },
       rebuildGeometry(rings, targets) {
-        // Dispose previous tunnelGroup children cleanly
         while (tunnelGroup.children.length > 0) {
           const obj = tunnelGroup.children.pop()!;
           obj.traverse((child) => {
@@ -660,9 +727,7 @@ export const TunnelCanvas3D: React.FC<TunnelCanvas3DProps> = ({
         }
         ctx.sectionBracket = null;
 
-        const safeRings = rings.length > 0 ? rings : Array.from({ length: 81 }, (_, i) => 100 + i);
-        // Cap visual instanced length smoothly for massive 582-ring datasets while keeping exact ring IDs sampled or compact
-        const visualRings = safeRings.length > 160 ? safeRings.slice(0, 140) : safeRings;
+        const visualRings = rings.length > 0 ? rings : Array.from({ length: 81 }, (_, i) => 100 + i);
         ctx.ringList = visualRings;
         ctx.ringZMap.clear();
         const centerIdx = Math.floor(visualRings.length / 2);
@@ -679,8 +744,8 @@ export const TunnelCanvas3D: React.FC<TunnelCanvas3DProps> = ({
         const gridSpanZ = totalLen + 26;
         const lineVerts: number[] = [];
         const lineColors: number[] = [];
-        const cMajor = new THREE.Color(0x223044);
-        const cMinor = new THREE.Color(0x131a26);
+        const cMajor = new THREE.Color(0x202d40);
+        const cMinor = new THREE.Color(0x111722);
         for (let x = -gridSpanX; x <= gridSpanX; x += 2) {
           const col = x % 8 === 0 ? cMajor : cMinor;
           lineVerts.push(x, -3.55, -gridSpanZ / 2, x, -3.55, gridSpanZ / 2);
@@ -698,19 +763,19 @@ export const TunnelCanvas3D: React.FC<TunnelCanvas3DProps> = ({
         tunnelGroup.add(
           new THREE.LineSegments(
             gridGeo,
-            new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.65 })
+            new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.62 })
           )
         );
 
         // 2. Concrete trackbed, walkway, instanced sleepers, twin brushed-steel rails & catenary
-        const bedMat = new THREE.MeshStandardMaterial({ color: 0x171d27, roughness: 0.88, metalness: 0.08 });
+        const bedMat = new THREE.MeshStandardMaterial({ color: 0x161c26, roughness: 0.88, metalness: 0.08 });
         const bed = new THREE.Mesh(new THREE.BoxGeometry(3.5, 0.56, totalLen), bedMat);
         bed.position.set(0, -2.06, 0);
         tunnelGroup.add(bed);
 
         const walk = new THREE.Mesh(
           new THREE.BoxGeometry(0.46, 0.34, totalLen),
-          new THREE.MeshStandardMaterial({ color: 0x202836, roughness: 0.82, metalness: 0.12 })
+          new THREE.MeshStandardMaterial({ color: 0x1e2633, roughness: 0.82, metalness: 0.12 })
         );
         walk.position.set(-1.98, -1.72, 0);
         tunnelGroup.add(walk);
@@ -718,7 +783,7 @@ export const TunnelCanvas3D: React.FC<TunnelCanvas3DProps> = ({
         const sleeperCount = Math.floor(totalLen / 0.65);
         const sleepers = new THREE.InstancedMesh(
           new THREE.BoxGeometry(2.2, 0.14, 0.22),
-          new THREE.MeshStandardMaterial({ color: 0x242d3b, roughness: 0.86, metalness: 0.06 }),
+          new THREE.MeshStandardMaterial({ color: 0x222b38, roughness: 0.86, metalness: 0.06 }),
           sleeperCount
         );
         const dummy = new THREE.Object3D();
@@ -740,7 +805,7 @@ export const TunnelCanvas3D: React.FC<TunnelCanvas3DProps> = ({
         railR.position.set(0.72, -1.60, 0);
         tunnelGroup.add(railL, railR);
 
-        const railLineMat = new THREE.LineBasicMaterial({ color: 0xcbd8eb, transparent: true, opacity: 0.42 });
+        const railLineMat = new THREE.LineBasicMaterial({ color: 0xcbd8eb, transparent: true, opacity: 0.40 });
         for (const rx of [-0.72, 0.72]) {
           tunnelGroup.add(
             new THREE.Line(
@@ -768,7 +833,7 @@ export const TunnelCanvas3D: React.FC<TunnelCanvas3DProps> = ({
           roughness: 0.68,
           metalness: 0.22,
           transparent: true,
-          opacity: 0.34,
+          opacity: 0.32,
           depthWrite: false,
         });
 
@@ -776,7 +841,7 @@ export const TunnelCanvas3D: React.FC<TunnelCanvas3DProps> = ({
         ctx.segmentMesh = new THREE.InstancedMesh(baseGeo, ctx.solidMat, visualRings.length * SEG_COUNT);
         ctx.segmentMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
         const seamVerts: number[] = [];
-        const initCol = new THREE.Color(0x25323d);
+        const initCol = new THREE.Color(0x1b2330);
 
         let idx = 0;
         for (let rIdx = 0; rIdx < visualRings.length; rIdx++) {
@@ -823,13 +888,13 @@ export const TunnelCanvas3D: React.FC<TunnelCanvas3DProps> = ({
 
         const seamGeo = new THREE.BufferGeometry();
         seamGeo.setAttribute('position', new THREE.Float32BufferAttribute(seamVerts, 3));
-        ctx.seamMat = new THREE.LineBasicMaterial({ color: 0x4c6688, transparent: true, opacity: 0.24 });
+        ctx.seamMat = new THREE.LineBasicMaterial({ color: 0x455f80, transparent: true, opacity: 0.22 });
         tunnelGroup.add(new THREE.LineSegments(seamGeo, ctx.seamMat));
 
         // 4. Structured GLSL LiDAR Point-Cloud Particle System
-        const pointsPerRing = Math.min(420, Math.max(140, Math.floor(34000 / Math.max(1, visualRings.length))));
+        const pointsPerRing = Math.min(400, Math.max(160, Math.floor(32000 / Math.max(1, visualRings.length))));
         const activeDefectTargets = targets.filter((t) => ctx.ringZMap.has(t.ringId));
-        const extraDefectPts = activeDefectTargets.length * 420;
+        const extraDefectPts = activeDefectTargets.length * 360;
         const totalPts = visualRings.length * pointsPerRing + extraDefectPts;
 
         const positions = new Float32Array(totalPts * 3);
@@ -860,33 +925,32 @@ export const TunnelCanvas3D: React.FC<TunnelCanvas3DProps> = ({
             positions[ptr * 3 + 1] = Math.sin(angle) * radius;
             positions[ptr * 3 + 2] = z;
 
-            const shade = 0.72 + 0.34 * (0.5 + 0.5 * Math.sin(angle));
+            const shade = 0.72 + 0.30 * (0.5 + 0.5 * Math.sin(angle));
             baseLums[ptr] = shade;
-            colors[ptr * 3] = 0.45 * shade;
-            colors[ptr * 3 + 1] = 0.60 * shade;
-            colors[ptr * 3 + 2] = 0.72 * shade;
+            colors[ptr * 3] = 0.35 * shade;
+            colors[ptr * 3 + 1] = 0.46 * shade;
+            colors[ptr * 3 + 2] = 0.58 * shade;
 
-            sizes[ptr] = 2.3 + rand() * 1.4;
+            sizes[ptr] = 2.2 + rand() * 1.3;
             ringIds[ptr] = rid;
-            intensities[ptr] = 0.84;
+            intensities[ptr] = 0.82;
             ptr++;
           }
         }
 
-        // Extra luminous defect scan clusters locked to OpenCV anchor zones
         for (const t of activeDefectTargets) {
           const zCenter = ctx.ringZMap.get(t.ringId) ?? 0;
-          for (let k = 0; k < 420 && ptr < totalPts; k++) {
-            const a = t.angle + (rand() - 0.5) * 0.34;
-            const r = R_OUT + 0.05 + (rand() - 0.5) * 0.12;
-            const z = zCenter + (rand() - 0.5) * 1.1;
+          for (let k = 0; k < 360 && ptr < totalPts; k++) {
+            const a = t.angle + (rand() - 0.5) * 0.32;
+            const r = R_OUT + 0.05 + (rand() - 0.5) * 0.11;
+            const z = zCenter + (rand() - 0.5) * 1.0;
             positions[ptr * 3] = Math.cos(a) * r;
             positions[ptr * 3 + 1] = Math.sin(a) * r;
             positions[ptr * 3 + 2] = z;
-            baseLums[ptr] = 1.15;
-            sizes[ptr] = 3.6 + rand() * 2.1;
+            baseLums[ptr] = 1.12;
+            sizes[ptr] = 3.4 + rand() * 1.9;
             ringIds[ptr] = t.ringId;
-            intensities[ptr] = 1.0;
+            intensities[ptr] = 0.98;
             ptr++;
           }
         }
@@ -908,8 +972,8 @@ export const TunnelCanvas3D: React.FC<TunnelCanvas3DProps> = ({
             uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 2) },
             uScanZ: { value: ctx.scanZ },
             uScanActive: { value: ctx.scanEnabled ? 1.0 : 0.0 },
-            uOpacity: { value: 0.96 },
-            uSizeScale: { value: 1.15 },
+            uOpacity: { value: 0.95 },
+            uSizeScale: { value: 1.14 },
           },
           vertexShader: `
             attribute vec3 aColor;
@@ -927,10 +991,10 @@ export const TunnelCanvas3D: React.FC<TunnelCanvas3DProps> = ({
               float scanDist = abs(position.z - uScanZ);
               float scanBoost = uScanActive * exp(-scanDist * scanDist * 0.14);
               vec3 laserTint = vec3(0.42, 0.72, 1.0);
-              vColor = mix(aColor, laserTint, scanBoost * 0.72) * (1.0 + scanBoost * 0.85);
+              vColor = mix(aColor, laserTint, scanBoost * 0.70) * (1.0 + scanBoost * 0.78);
               float fogFactor = exp(-pow(dist * 0.0125, 2.0));
-              vAlpha = clamp((aIntensity + scanBoost * 0.45) * fogFactor, 0.0, 1.0);
-              gl_PointSize = clamp((aSize * uSizeScale * (1.0 + scanBoost * 0.55)) * uPixelRatio * (18.5 / dist), 1.4, 10.5);
+              vAlpha = clamp((aIntensity + scanBoost * 0.42) * fogFactor, 0.0, 1.0);
+              gl_PointSize = clamp((aSize * uSizeScale * (1.0 + scanBoost * 0.50)) * uPixelRatio * (18.5 / dist), 1.4, 10.0);
               gl_Position = projectionMatrix * mvPosition;
             }
           `,
@@ -950,24 +1014,22 @@ export const TunnelCanvas3D: React.FC<TunnelCanvas3DProps> = ({
 
         tunnelGroup.add(new THREE.Points(ptGeo, ctx.ptMat));
 
-        // Longitudinal precision laser scan ring
         ctx.scanRing = new THREE.Mesh(
           new THREE.TorusGeometry(R_OUT + 0.16, 0.024, 8, 96),
-          new THREE.MeshBasicMaterial({ color: 0x60a5fa, transparent: true, opacity: 0.74 })
+          new THREE.MeshBasicMaterial({ color: 0x60a5fa, transparent: true, opacity: 0.72 })
         );
         ctx.scanRing.visible = ctx.scanEnabled;
         tunnelGroup.add(ctx.scanRing);
 
-        // Selected ring precision double-hairline cobalt reticle
         ctx.selectionGroup = new THREE.Group();
         ctx.selectionGroup.add(
           new THREE.Mesh(
-            new THREE.TorusGeometry(R_OUT + 0.18, 0.026, 8, 96),
-            new THREE.MeshBasicMaterial({ color: 0x60a5fa, transparent: true, opacity: 0.92 })
+            new THREE.TorusGeometry(R_OUT + 0.18, 0.028, 8, 96),
+            new THREE.MeshBasicMaterial({ color: 0x60a5fa, transparent: true, opacity: 0.94 })
           ),
           new THREE.Mesh(
-            new THREE.TorusGeometry(R_IN - 0.05, 0.015, 6, 72),
-            new THREE.MeshBasicMaterial({ color: 0x93c5fd, transparent: true, opacity: 0.55 })
+            new THREE.TorusGeometry(R_IN - 0.05, 0.016, 6, 72),
+            new THREE.MeshBasicMaterial({ color: 0x93c5fd, transparent: true, opacity: 0.58 })
           )
         );
         const selZ = ctx.selectedRingId !== null ? ctx.ringZMap.get(ctx.selectedRingId) : undefined;
@@ -979,8 +1041,8 @@ export const TunnelCanvas3D: React.FC<TunnelCanvas3DProps> = ({
         ctx.syncColors();
       },
       resizeNow() {
-        const w = container.clientWidth || window.innerWidth;
-        const h = container.clientHeight || window.innerHeight;
+        const w = container.clientWidth;
+        const h = container.clientHeight;
         if (w < 10 || h < 10) return;
         camera.aspect = w / h;
         camera.updateProjectionMatrix();
@@ -1049,16 +1111,16 @@ export const TunnelCanvas3D: React.FC<TunnelCanvas3DProps> = ({
       controls.update();
       renderer.render(scene, camera);
 
-      // Project OpenCV 3D bounding boxes with zero layout thrash & collision guard
+      // Project OpenCV 3D bounding boxes strictly inside parent Stage container dimensions
       if (ctx.showCvBoxes && ctx.viewMode !== 'unfold2d') {
-        const w = window.innerWidth;
-        const h = window.innerHeight;
-        const rightBound = ctx.isEntryView
-          ? w - 196
-          : ctx.inspectorCollapsed
-          ? w - 196
-          : w - 536;
-        const leftBound = ctx.isEntryView ? Math.min(w * 0.34, 490) : 78;
+        const w = container.clientWidth;
+        const h = container.clientHeight;
+        if (w < 60 || h < 60) return;
+
+        const leftBound = ctx.isEntryView ? Math.min(w * 0.42, 560) : 16;
+        const rightBound = w - 216;
+        const topBound = ctx.isEntryView ? 76 : 96;
+        const bottomBound = h - 76;
         const placed: Array<{ l: number; t: number; r: number; b: number }> = [];
 
         for (const t of ctx.cvTargets) {
@@ -1069,7 +1131,7 @@ export const TunnelCanvas3D: React.FC<TunnelCanvas3DProps> = ({
             el.style.display = 'none';
             continue;
           }
-          const g = ctx.gradeMap.get(t.ringId) ?? 5;
+          const g = ctx.gradeMap.get(t.ringId) ?? 0;
           const isRl = ctx.redlineSet.has(t.ringId) || t.label.includes('5.0.12');
           if (!matchesFilter(g, isRl, ctx.filterGrade) && !ctx.anomalySet.has(t.ringId)) {
             el.style.display = 'none';
@@ -1092,12 +1154,12 @@ export const TunnelCanvas3D: React.FC<TunnelCanvas3DProps> = ({
           const left = Math.round(sx - bw / 2);
           const top = Math.round(sy - bh / 2);
 
-          if (left < leftBound || left > rightBound || top < 96 || top + bh > h - 108) {
+          if (left < leftBound || left > rightBound || top < topBound || top + bh > bottomBound) {
             el.style.display = 'none';
             continue;
           }
 
-          const cand = { l: left, t: top - 28, r: left + Math.max(bw, 192), b: top + bh + 22 };
+          const cand = { l: left, t: top - 28, r: left + Math.max(bw, 200), b: top + bh + 22 };
           const overlaps = placed.some(
             (p) => !(cand.r + 10 < p.l || cand.l > p.r + 10 || cand.b + 8 < p.t || cand.t > p.b + 8)
           );
@@ -1127,17 +1189,21 @@ export const TunnelCanvas3D: React.FC<TunnelCanvas3DProps> = ({
     };
   }, []);
 
-  // Rebuild geometry only when ring list changes
-  const ringsKey = `${allRings.length}:${allRings[0] ?? 0}:${allRings[allRings.length - 1] ?? 0}`;
+  // Rebuild geometry only when visible ring window changes
+  const windowKey = `${windowRings.length}:${windowRings[0] ?? 0}:${windowRings[windowRings.length - 1] ?? 0}`;
   useEffect(() => {
     const ctx = engineRef.current;
     if (!ctx) return;
-    const targets = buildCvTargets(allRings, ringResults, anomalyRings, redlineHits, visionItems);
-    ctx.rebuildGeometry(allRings, targets);
+    const targets = buildCvTargets(windowRings, ringResults, anomalyRings, redlineHits, visionItems);
+    ctx.rebuildGeometry(windowRings, targets);
     ctx.syncCvDom(targets);
     ctx.syncSectionBracket(countermeasureSections);
-    ctx.setCameraPreset(ctx.isEntryView, true);
-  }, [ringsKey]);
+    if (!ctx.isEntryView && selectedRingId !== null && ctx.ringZMap.has(selectedRingId)) {
+      ctx.focusRing(selectedRingId, true);
+    } else {
+      ctx.setCameraPreset(ctx.isEntryView, true);
+    }
+  }, [windowKey]);
 
   // Sync live grades, anomaly rings, redlines, OpenCV boxes, and filter without rebuilding WebGL
   useEffect(() => {
@@ -1147,13 +1213,6 @@ export const TunnelCanvas3D: React.FC<TunnelCanvas3DProps> = ({
     ctx.gradeMap.clear();
     for (const r of ringResults) ctx.gradeMap.set(r.ring_id, r.thir);
     for (const lg of liveRingGrades) ctx.gradeMap.set(lg.ring_id, lg.thir);
-    // If entry preview has no run yet on 81-ring dataset, paint subtle realistic 110~160 grade distribution
-    if (ctx.gradeMap.size === 0 && ctx.ringList.length === 81) {
-      for (const rid of ctx.ringList) {
-        if (rid >= 110 && rid <= 160) ctx.gradeMap.set(rid, rid % 3 === 0 ? 4 : 5);
-        else ctx.gradeMap.set(rid, 3);
-      }
-    }
 
     ctx.redlineSet = new Set([
       ...redlineHits.map((h) => h.ring_id),
@@ -1164,9 +1223,9 @@ export const TunnelCanvas3D: React.FC<TunnelCanvas3DProps> = ({
     ctx.syncColors();
     ctx.syncSectionBracket(countermeasureSections);
 
-    const targets = buildCvTargets(allRings, ringResults, anomalyRings, redlineHits, visionItems);
+    const targets = buildCvTargets(windowRings, ringResults, anomalyRings, redlineHits, visionItems);
     ctx.syncCvDom(targets);
-  }, [ringResults, liveRingGrades, anomalyRings, redlineHits, visionItems, filterGrade, countermeasureSections, allRings]);
+  }, [ringResults, liveRingGrades, anomalyRings, redlineHits, visionItems, filterGrade, countermeasureSections, windowRings]);
 
   // Sync mode, OpenCV visibility, Entry/Workbench transition, inspector collapse
   useEffect(() => {
@@ -1187,7 +1246,7 @@ export const TunnelCanvas3D: React.FC<TunnelCanvas3DProps> = ({
     }
   }, [viewMode, showCvBoxes, isEntryView, inspectorCollapsed]);
 
-  // Sync selected ring laser reticle & camera focus
+  // Sync selected ring laser reticle
   useEffect(() => {
     const ctx = engineRef.current;
     if (!ctx) return;
@@ -1200,6 +1259,8 @@ export const TunnelCanvas3D: React.FC<TunnelCanvas3DProps> = ({
       if (z !== undefined) {
         ctx.selectionGroup.position.z = z;
         ctx.selectionGroup.visible = true;
+      } else {
+        ctx.selectionGroup.visible = false;
       }
     }
   }, [selectedRingId]);
@@ -1208,7 +1269,7 @@ export const TunnelCanvas3D: React.FC<TunnelCanvas3DProps> = ({
     const ctx = engineRef.current;
     if (!ctx || focusRingNonce === 0 || selectedRingId === null) return;
     ctx.focusRing(selectedRingId, false);
-  }, [focusRingNonce]);
+  }, [focusRingNonce, selectedRingId]);
 
   useEffect(() => {
     const ctx = engineRef.current;
@@ -1216,19 +1277,18 @@ export const TunnelCanvas3D: React.FC<TunnelCanvas3DProps> = ({
     ctx.setCameraPreset(ctx.isEntryView, false);
   }, [resetCameraNonce]);
 
-  // Sync viewport size cleanly when returning from 2D view
   useEffect(() => {
     if (!visible) return;
     const id = requestAnimationFrame(() => engineRef.current?.resizeNow());
     return () => cancelAnimationFrame(id);
-  }, [visible]);
+  }, [visible, inspectorCollapsed]);
 
   return (
     <>
       <div
         ref={containerRef}
         id="stage-root"
-        className="stage-backdrop fixed inset-0 z-0 h-dvh w-screen"
+        className="stage-backdrop absolute inset-0 z-0 h-full w-full"
         aria-label="三维盾构隧道激光点云画布"
       >
         <canvas ref={canvasRef} id="webgl-canvas" className="block h-full w-full cursor-grab active:cursor-grabbing" />

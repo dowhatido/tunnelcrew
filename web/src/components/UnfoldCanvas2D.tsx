@@ -9,7 +9,6 @@ export interface UnfoldCanvas2DProps {
   countermeasureSections: CountermeasureSection[];
   filterGrade: GradeFilter;
   selectedRingId: number | null;
-  inspectorCollapsed: boolean;
   onSelectRing: (ringId: number, blockId?: string) => void;
 }
 
@@ -20,7 +19,6 @@ export const UnfoldCanvas2D: React.FC<UnfoldCanvas2DProps> = ({
   countermeasureSections,
   filterGrade,
   selectedRingId,
-  inspectorCollapsed,
   onSelectRing,
 }) => {
   const resultByRing = useMemo(() => new Map(ringResults.map((r) => [r.ring_id, r])), [ringResults]);
@@ -54,7 +52,7 @@ export const UnfoldCanvas2D: React.FC<UnfoldCanvas2DProps> = ({
   const gapY = 4;
   const padL = 44;
   const padT = 26;
-  const svgW = Math.max(680, padL + filteredRings.length * (cellW + gapX) + 28);
+  const svgW = Math.max(660, padL + filteredRings.length * (cellW + gapX) + 28);
   const svgH = padT + SEGMENT_BLOCKS.length * (cellH + gapY) + 34;
 
   const sectionSummary = useMemo(() => {
@@ -64,6 +62,7 @@ export const UnfoldCanvas2D: React.FC<UnfoldCanvas2DProps> = ({
     return (
       '5.0.9 对策区段：' +
       countermeasureSections
+        .slice(0, 6)
         .map((s) => `${s.start_ring}~${s.end_ring} 环（${s.grade} 级）`)
         .join(' · ')
     );
@@ -74,22 +73,20 @@ export const UnfoldCanvas2D: React.FC<UnfoldCanvas2DProps> = ({
       id="unfold-2d-layer"
       data-testid="unfold-2d-view"
       aria-label="二维国标盾构管片展布图"
-      className={`fixed inset-0 z-[6] flex items-center justify-center bg-[#090B0F]/92 pb-[92px] pl-[74px] pt-[76px] backdrop-blur-[18px] transition-[padding] duration-200 ${
-        inspectorCollapsed ? 'pr-[74px]' : 'pr-[390px]'
-      }`}
+      className="absolute inset-0 z-[10] flex items-center justify-center bg-[#090B0F]/94 px-4 pb-16 pt-[96px] backdrop-blur-[14px]"
     >
-      <div className="glass-surface flex max-h-full w-full max-w-[1060px] flex-col rounded-[12px] px-[22px] pb-[18px] pt-5">
-        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/[0.085] pb-3.5">
+      <div className="glass-surface flex max-h-full w-full max-w-[1040px] flex-col rounded-[12px] px-5 pb-4 pt-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.085] pb-3">
           <div className="min-w-0">
-            <h2 className="m-0 text-[15px] font-semibold text-[#F1F4F8]">
+            <h2 className="m-0 text-[14.5px] font-semibold text-[#F1F4F8]">
               盾构管片环向展布图（T/CECS 788-2020 附录 C 图 C.0.13）
             </h2>
-            <p className="mt-1 text-[12px] text-[#98A4B5]">
-              第 {baseRings[0]}~{baseRings[baseRings.length - 1]} 环 · 6 块错缝管片（F / L1 / L2 / B1 / B2 / B3）· 点击任意管片联动单环四级溯源
+            <p className="mt-0.5 text-[11.5px] text-[#98A4B5]">
+              第 {baseRings[0]}~{baseRings[baseRings.length - 1]} 环 · 6 块错缝管片（F / L1 / L2 / B1 / B2 / B3）· 点击任意管片块联动单环四级溯源
             </p>
           </div>
 
-          <div className="flex shrink-0 items-center gap-3 text-[11.5px] text-[#98A4B5]">
+          <div className="flex shrink-0 flex-wrap items-center gap-2.5 text-[11px] text-[#98A4B5]">
             <span
               id="unfold-ring-counter"
               className="mono rounded-[4px] bg-white/[0.07] px-2 py-0.5 text-[11px] text-[#F1F4F8]"
@@ -108,9 +105,9 @@ export const UnfoldCanvas2D: React.FC<UnfoldCanvas2DProps> = ({
           </div>
         </div>
 
-        <div className="scroller mt-3.5 min-h-0 flex-1 overflow-auto">
+        <div className="scroller mt-3 min-h-0 flex-1 overflow-auto">
           {filteredRings.length === 0 ? (
-            <div className="flex h-[220px] items-center justify-center text-[13px] text-[#98A4B5]">
+            <div className="flex h-[200px] items-center justify-center text-[12.5px] text-[#98A4B5]">
               当前筛选条件下无匹配管片环，点击底部「全部」恢复完整展布图。
             </div>
           ) : (
@@ -198,7 +195,7 @@ export const UnfoldCanvas2D: React.FC<UnfoldCanvas2DProps> = ({
                           onClick={() => onSelectRing(rid, seg)}
                         >
                           <title>
-                            第 {rid} 环 {seg} 块 · THIR {ringGrade > 0 ? `${ringGrade} 级` : '未评定'}
+                            第 {rid} 环 {seg} 块 · 单环等级 {ringGrade > 0 ? `${ringGrade} 级` : '未评定'}
                           </title>
                         </rect>
                       );
