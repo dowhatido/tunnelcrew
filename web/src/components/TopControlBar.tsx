@@ -1,211 +1,256 @@
 import React from 'react';
 import {
-  AlertTriangle,
-  BookOpen,
-  History,
+  ChevronDown,
   Play,
+  RotateCcw,
+  Scan,
   Settings,
   ShieldCheck,
   Square,
 } from 'lucide-react';
+import { motion } from 'motion/react';
 import { FAULT_MODES, RUN_STATUS_META } from '../constants';
-import type { ReplaySpeed } from '../types';
+import type { ReplaySpeed, ViewMode } from '../types';
 
-interface TopControlBarProps {
-  rulesVersion: string;
+export interface TopControlBarProps {
+  datasetName: string;
   runStatus: string;
   isRunning: boolean;
   isReplaying: boolean;
   replaySpeed: ReplaySpeed;
   faultMode: string;
-  hasReplaySource: boolean;
-  onReturnToEntry: () => void;
-  onOpenRulesModal: () => void;
-  onOpenProvidersModal: () => void;
-  onFaultModeChange: (mode: string) => void;
-  onStartReplay: (speed?: ReplaySpeed) => void;
+  viewMode: ViewMode;
+  showCvBoxes: boolean;
+  webglFailed: boolean;
+  onBackToEntry: () => void;
+  onOpenDatasetDrawer: () => void;
+  onChangeViewMode: (mode: ViewMode) => void;
+  onToggleCvBoxes: () => void;
+  onChangeFaultMode: (mode: string) => void;
   onChangeReplaySpeed: (speed: ReplaySpeed) => void;
-  onStartDiagnosis: () => void;
-  onCancelDiagnosis: () => void;
+  onStartRun: () => void;
+  onCancelRun: () => void;
+  onTriggerReplay: () => void;
+  onOpenProviders: () => void;
 }
 
-const TONE_STYLES: Record<string, { bg: string; fg: string; dot: string }> = {
-  neutral: { bg: '#EAEFF3', fg: '#465260', dot: '#6D7A89' },
-  accent: { bg: '#E8F0F8', fg: '#1D5A96', dot: '#1D5A96' },
-  grade1: { bg: '#E8F4EE', fg: '#2A7B5B', dot: '#2A7B5B' },
-  grade2: { bg: '#E7F3F6', fg: '#2B7A8C', dot: '#2B7A8C' },
-  grade3: { bg: '#FBF3E2', fg: '#B57614', dot: '#B57614' },
-  grade4: { bg: '#FCECE5', fg: '#C75126', dot: '#C75126' },
-  grade5: { bg: '#FBE9EA', fg: '#B42C32', dot: '#B42C32' },
+const VIEW_TABS: Array<{ mode: ViewMode; label: string }> = [
+  { mode: 'hybrid', label: '点云混合' },
+  { mode: 'particle', label: '纯点云' },
+  { mode: 'solid', label: '实模剖切' },
+  { mode: 'unfold2d', label: '二维展布图' },
+];
+
+const STATUS_DOT_COLOR: Record<string, string> = {
+  grade1: '#3E9B76',
+  grade2: '#3D8FA6',
+  grade3: '#D4963A',
+  grade4: '#DF6B3B',
+  grade5: '#E5484D',
+  accent: '#3B82F6',
+  neutral: '#627084',
 };
 
 export const TopControlBar: React.FC<TopControlBarProps> = ({
-  rulesVersion,
+  datasetName,
   runStatus,
   isRunning,
   isReplaying,
   replaySpeed,
   faultMode,
-  hasReplaySource,
-  onReturnToEntry,
-  onOpenRulesModal,
-  onOpenProvidersModal,
-  onFaultModeChange,
-  onStartReplay,
+  viewMode,
+  showCvBoxes,
+  webglFailed,
+  onBackToEntry,
+  onOpenDatasetDrawer,
+  onChangeViewMode,
+  onToggleCvBoxes,
+  onChangeFaultMode,
   onChangeReplaySpeed,
-  onStartDiagnosis,
-  onCancelDiagnosis,
+  onStartRun,
+  onCancelRun,
+  onTriggerReplay,
+  onOpenProviders,
 }) => {
-  const effectiveKey = isReplaying ? 'REPLAYING' : runStatus || 'IDLE';
-  const statusInfo = RUN_STATUS_META[effectiveKey] ?? RUN_STATUS_META.IDLE;
-  const tone = TONE_STYLES[statusInfo.tone] ?? TONE_STYLES.neutral;
+  const statusMeta = RUN_STATUS_META[runStatus] ?? RUN_STATUS_META.IDLE;
+  const dotColor = STATUS_DOT_COLOR[statusMeta.tone] ?? '#3E9B76';
 
   return (
     <header
-      id="workbench-topbar"
-      className="h-[52px] shrink-0 bg-[#FAFBFD] border-b border-[rgba(20,27,36,0.09)] px-4 flex items-center justify-between gap-3 z-20 relative"
+      id="top-control-bar"
+      className="glass-surface pointer-events-auto fixed left-[14px] right-[14px] top-[12px] z-[18] flex h-[48px] items-center justify-between gap-2.5 rounded-[12px] px-2.5 pl-3"
     >
-      {/* Left: Brand Identity + Rules Version Badge */}
-      <div className="flex items-center gap-3 min-w-0">
+      {/* Left: Brand Home + Context Dataset Pill (+ Replay Speed only when replaying) */}
+      <div className="flex min-w-0 shrink items-center gap-2">
         <button
           id="btn-brand-home"
           type="button"
-          onClick={onReturnToEntry}
-          title="返回工程封面页"
-          className="btn-ghost inline-flex items-center gap-2 px-2 py-1.5 rounded-[6px] text-left shrink-0"
-        >
-          <span className="w-6 h-6 rounded-[6px] bg-[#1D5A96] text-[#FAFBFD] inline-flex items-center justify-center shrink-0">
-            <ShieldCheck className="w-[15px] h-[15px]" strokeWidth={2} />
-          </span>
-          <span className="text-[15px] font-semibold leading-[1.25] text-[#141B24] whitespace-nowrap">
-            TunnelCrew · 盾构隧道健康诊断工作台
-          </span>
-        </button>
-
-        <button
-          id="btn-rules-badge"
-          type="button"
-          title={`当前规则快照 ${rulesVersion}`}
-          onClick={onOpenRulesModal}
-          className="btn-surface inline-flex items-center gap-1.5 h-7 px-2.5 rounded-[6px] text-[12px] font-medium text-[#465260] shrink-0"
-        >
-          <BookOpen className="w-[14px] h-[14px] text-[#1D5A96]" strokeWidth={2} />
-          <span className="font-mono-num">T/CECS 788-2020</span>
-        </button>
-      </div>
-
-      {/* Center: Fixed-width Status Capsule + Replay Speed Control */}
-      <div className="flex items-center gap-2 shrink-0">
-        <div
-          id="run-status-pill"
-          className="inline-flex items-center justify-center gap-2 h-7 px-3 rounded-full text-[12px] font-semibold min-w-[136px] tabular-nums"
-          style={{ backgroundColor: tone.bg, color: tone.fg }}
+          onClick={onBackToEntry}
+          title="返回封面视口"
+          className="press-btn inline-flex h-[30px] shrink-0 items-center gap-2 whitespace-nowrap rounded-[8px] px-2 text-[13px] font-semibold text-[#F1F4F8] hover:bg-white/[0.06]"
         >
           <span
-            className="w-2 h-2 rounded-full shrink-0"
-            style={{ backgroundColor: tone.dot }}
+            className="inline-flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-[6px] border border-[#3B82F6]/45 text-[#93C5FD]"
+            style={{ background: 'linear-gradient(180deg, rgba(59,130,246,0.24), rgba(59,130,246,0.08))' }}
+            aria-hidden="true"
+          >
+            <ShieldCheck className="h-[13px] w-[13px]" strokeWidth={2} />
+          </span>
+          <span>TunnelCrew</span>
+        </button>
+
+        <span className="h-[13px] w-px shrink-0 bg-white/15" aria-hidden="true" />
+
+        <button
+          id="btn-context-drawer"
+          type="button"
+          onClick={onOpenDatasetDrawer}
+          title={`${datasetName}（${statusMeta.label}）`}
+          className="press-btn inline-flex h-[30px] max-w-[215px] items-center gap-1.5 whitespace-nowrap rounded-[8px] border border-white/[0.085] bg-white/[0.04] px-2.5 text-[12px] font-medium text-[#F1F4F8] hover:border-white/20 hover:bg-white/[0.08] min-[1400px]:max-w-[250px]"
+        >
+          <span
+            className="h-1.5 w-1.5 shrink-0 rounded-full"
+            style={{ backgroundColor: dotColor }}
+            aria-hidden="true"
           />
-          <span>{statusInfo.label}</span>
-        </div>
+          <span className="truncate">{datasetName || '国标 81 环官方基准'}</span>
+          <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[#98A4B5]" strokeWidth={2} />
+        </button>
 
         {isReplaying && (
-          <div
-            id="replay-speed-group"
-            className="inline-flex items-center bg-[#EAEFF3] p-0.5 rounded-[6px] border border-[rgba(20,27,36,0.09)]"
-          >
-            {(
-              [
-                { id: '1', label: '1x' },
-                { id: '2', label: '2x' },
-                { id: 'instant', label: '立即完成' },
-              ] as const
-            ).map((opt) => (
+          <div className="hidden shrink-0 items-center gap-1 rounded-[7px] border border-[#3B82F6]/40 bg-[#3B82F6]/15 px-1.5 py-0.5 text-[11px] text-[#BFDBFE] xl:inline-flex">
+            <span className="px-1 font-medium">回放</span>
+            {(['1', '2', 'instant'] as ReplaySpeed[]).map((spd) => (
               <button
-                key={opt.id}
+                key={spd}
                 type="button"
-                onClick={() => onChangeReplaySpeed(opt.id)}
-                className={`h-6 px-2 rounded-[4px] text-[12px] font-medium font-mono-num transition-colors ${
-                  replaySpeed === opt.id
-                    ? 'bg-[#FAFBFD] text-[#1D5A96] shadow-sm'
-                    : 'text-[#465260]'
+                onClick={() => onChangeReplaySpeed(spd)}
+                className={`rounded px-1.5 py-0.5 text-[10.5px] transition-colors ${
+                  replaySpeed === spd
+                    ? 'bg-[#3B82F6] text-white'
+                    : 'text-[#93C5FD] hover:bg-white/10'
                 }`}
               >
-                {opt.label}
+                {spd === 'instant' ? '瞬时' : `${spd}x`}
               </button>
             ))}
           </div>
         )}
       </div>
 
-      {/* Right: Model Settings + Fault Injection + Offline Replay + Primary Run/Cancel */}
-      <div className="flex items-center gap-2 shrink-0">
-        <button
-          id="btn-open-providers"
-          type="button"
-          onClick={onOpenProvidersModal}
-          className="btn-surface inline-flex items-center gap-1.5 h-8 px-2.5 rounded-[6px] text-[13px] font-medium text-[#141B24]"
+      {/* Center: Motion Sliding-Pill View Mode Switcher + OpenCV Toggle */}
+      <div className="flex shrink-0 items-center gap-2">
+        <div
+          id="view-mode-tabs"
+          role="group"
+          aria-label="三维与二维视图切换"
+          className="relative inline-flex items-center rounded-[8px] border border-white/[0.085] bg-[#06080C]/65 p-[3px]"
         >
-          <Settings className="w-[16px] h-[16px] text-[#465260]" strokeWidth={2} />
-          <span>模型配置</span>
-        </button>
-
-        <div className="inline-flex items-center gap-1.5 h-8 px-2 rounded-[6px] bg-[#FAFBFD] border border-[rgba(20,27,36,0.16)]">
-          <AlertTriangle
-            className="w-[15px] h-[15px] shrink-0"
-            style={{ color: faultMode === 'none' ? '#6D7A89' : '#C75126' }}
-            strokeWidth={2}
-          />
-          <select
-            id="select-fault-mode"
-            aria-label="故障演练模式"
-            value={faultMode}
-            disabled={isRunning}
-            onChange={(e) => onFaultModeChange(e.target.value)}
-            className="bg-transparent text-[12px] font-medium text-[#141B24] focus:outline-none pr-1 cursor-pointer disabled:opacity-50 max-w-[146px] min-[1400px]:max-w-[190px]"
-          >
-            {FAULT_MODES.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.label}
-              </option>
-            ))}
-          </select>
+          {VIEW_TABS.map((tab) => {
+            const active = viewMode === tab.mode;
+            const disabled = webglFailed && tab.mode !== 'unfold2d';
+            return (
+              <button
+                key={tab.mode}
+                type="button"
+                disabled={disabled}
+                aria-pressed={active}
+                onClick={() => onChangeViewMode(tab.mode)}
+                className={`relative z-10 inline-flex h-[26px] items-center whitespace-nowrap rounded-[6px] px-2.5 text-[12px] font-medium transition-colors ${
+                  active ? 'text-[#F1F4F8]' : 'text-[#98A4B5] hover:text-[#F1F4F8]'
+                } disabled:cursor-not-allowed disabled:opacity-35`}
+              >
+                {active && (
+                  <motion.span
+                    layoutId="top-view-pill"
+                    transition={{ duration: 0.2, ease: [0.23, 1, 0.32, 1] }}
+                    className="absolute inset-0 -z-10 rounded-[6px] border border-white/10 bg-white/[0.11]"
+                  />
+                )}
+                <span>{tab.label}</span>
+              </button>
+            );
+          })}
         </div>
 
         <button
-          id="btn-offline-replay"
+          id="btn-toggle-cv"
           type="button"
-          disabled={!hasReplaySource || isRunning}
-          aria-disabled={!hasReplaySource || isRunning}
-          onClick={() => onStartReplay('2')}
-          className={`btn-surface inline-flex items-center gap-1.5 h-8 px-2.5 rounded-[6px] text-[13px] font-medium ${
-            !hasReplaySource || isRunning ? 'opacity-45 cursor-default' : 'text-[#141B24]'
+          aria-pressed={showCvBoxes}
+          onClick={onToggleCvBoxes}
+          title="开关三维病害 OpenCV 方框标注"
+          className={`press-btn inline-flex h-[32px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[8px] border px-2.5 text-[12px] font-medium ${
+            showCvBoxes
+              ? 'border-[#E5484D]/45 bg-[#E5484D]/15 text-[#FCA5A5]'
+              : 'border-white/[0.085] bg-[#06080C]/65 text-[#98A4B5] hover:text-[#F1F4F8]'
           }`}
         >
-          <History className="w-[16px] h-[16px] text-[#1D5A96]" strokeWidth={2} />
-          <span>离线回放</span>
+          <Scan className="h-3.5 w-3.5 shrink-0" strokeWidth={2} />
+          <span>OpenCV 标框</span>
         </button>
+      </div>
+
+      {/* Right: Fault Drill Selector + Replay/Cancel + Primary CTA + Settings */}
+      <div className="flex shrink-0 items-center gap-1.5">
+        <select
+          id="fault-mode-select"
+          aria-label="故障注入演练选择"
+          value={faultMode}
+          disabled={isRunning}
+          onChange={(e) => onChangeFaultMode(e.target.value)}
+          className="h-[32px] max-w-[152px] cursor-pointer rounded-[8px] border border-white/[0.085] bg-white/[0.04] px-2.5 text-[12px] text-[#98A4B5] outline-none focus-visible:ring-2 focus-visible:ring-[#3B82F6] disabled:opacity-45 min-[1400px]:max-w-[192px]"
+        >
+          {FAULT_MODES.map((m) => (
+            <option key={m.id} value={m.id} className="bg-[#10151E] text-[#F1F4F8]">
+              {m.label}
+            </option>
+          ))}
+        </select>
 
         {isRunning ? (
           <button
             id="btn-cancel-run"
             type="button"
-            onClick={onCancelDiagnosis}
-            className="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-[6px] text-[13px] font-semibold bg-[#B42C32] text-[#FAFBFD] active:scale-[0.98]"
+            onClick={onCancelRun}
+            className="press-btn inline-flex h-[32px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[8px] border border-[#E5484D]/45 bg-[#E5484D]/15 px-3 text-[12px] font-medium text-[#FCA5A5] hover:bg-[#E5484D]/25"
           >
-            <Square className="w-[15px] h-[15px]" strokeWidth={2} />
-            <span>终止本次诊断</span>
+            <Square className="h-3.5 w-3.5" strokeWidth={2} />
+            <span>停止</span>
           </button>
         ) : (
           <button
-            id="btn-start-run"
+            id="btn-replay-run"
             type="button"
-            onClick={onStartDiagnosis}
-            className="btn-accent inline-flex items-center gap-1.5 h-8 px-3.5 rounded-[6px] text-[13px] font-semibold"
+            onClick={onTriggerReplay}
+            title="回放 81 环 E-401 两轮自愈归档"
+            className="press-btn inline-flex h-[32px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[8px] border border-white/[0.085] bg-white/[0.045] px-2.5 text-[12px] font-medium text-[#F1F4F8] hover:border-white/20 hover:bg-white/[0.09]"
           >
-            <Play className="w-[15px] h-[15px]" strokeWidth={2} />
-            <span>开始健康诊断</span>
+            <RotateCcw className="h-3.5 w-3.5" strokeWidth={2} />
+            <span>自愈回放</span>
           </button>
         )}
+
+        <button
+          id="btn-start-diagnosis"
+          type="button"
+          disabled={isRunning}
+          onClick={onStartRun}
+          className="press-btn inline-flex h-[32px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[8px] border border-[#93C5FD]/35 bg-[#3B82F6] px-3 text-[12px] font-medium text-[#F8FAFC] shadow-[inset_0_1px_0_rgba(255,255,255,0.18),0_6px_16px_rgba(37,99,235,0.28)] hover:bg-[#2563EB] disabled:opacity-45"
+        >
+          <Play className="h-3.5 w-3.5" strokeWidth={2} />
+          <span>{isRunning ? '诊断中' : '开始诊断'}</span>
+        </button>
+
+        <button
+          id="btn-open-providers"
+          type="button"
+          onClick={onOpenProviders}
+          title="多供应商模型路由与凭据配置"
+          aria-label="打开模型配置"
+          className="press-btn inline-flex h-[32px] w-[32px] shrink-0 items-center justify-center rounded-[8px] border border-white/[0.085] bg-white/[0.045] text-[#98A4B5] hover:border-white/20 hover:bg-white/[0.09] hover:text-[#F1F4F8]"
+        >
+          <Settings className="h-[15px] w-[15px]" strokeWidth={2} />
+        </button>
       </div>
     </header>
   );

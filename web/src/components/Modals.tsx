@@ -1,16 +1,13 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
-  AlertTriangle,
   BookOpen,
   CheckCircle2,
   GitCompare,
+  GitCompareArrows,
   KeyRound,
   RefreshCw,
-  Settings,
-  ShieldAlert,
   Trash2,
   X,
-  XCircle,
 } from 'lucide-react';
 import { probeProvider, saveProviders } from '../api';
 import type {
@@ -30,24 +27,165 @@ const ROLE_LABELS: Array<{ key: string; label: string }> = [
   { key: 'reporter', label: '报告仲裁智能体' },
 ];
 
-const TARGET_AGENT_CN: Record<string, string> = {
-  coder: '编程智能体',
-  planner: '规划智能体',
+const AGENT_TARGET_ZH: Record<string, string> = {
   vision: '视觉巡检智能体',
+  planner: '规划智能体',
+  coder: '编程智能体',
   reviewer: '归因路由智能体',
   reporter: '报告仲裁智能体',
 };
 
-function extractRoleProviderId(val: RoleOverrideValue): string {
-  if (!val) return '';
-  if (typeof val === 'string') return val;
-  return val.provider_id || '';
+let cachedDisplayTransition: boolean | undefined;
+function canTransitionDisplay(): boolean {
+  if (cachedDisplayTransition !== undefined) return cachedDisplayTransition;
+  if (typeof window === 'undefined' || !window.CSS?.supports?.('transition-behavior', 'allow-discrete') || !document.body) {
+    return false;
+  }
+  const probe = document.createElement('div');
+  probe.style.cssText = 'transition: display 1s allow-discrete !important; display: block;';
+  document.body.appendChild(probe);
+  getComputedStyle(probe).display;
+  probe.style.display = 'none';
+  cachedDisplayTransition = getComputedStyle(probe).display === 'block';
+  probe.remove();
+  return cachedDisplayTransition;
 }
 
-/* ============================================================================
- * 1. ProviderConfigModal
- * ========================================================================== */
-interface ProviderConfigModalProps {
+function supportsTopLayerExit(): boolean {
+  return typeof window !== 'undefined' && Boolean(window.CSS?.supports?.('overlay', 'auto')) && canTransitionDisplay();
+}
+
+interface NativeObsidianDialogProps {
+  open: boolean;
+  onClose: () => void;
+  titleId: string;
+  title: string;
+  icon: React.ReactNode;
+  widthClass?: string;
+  children: React.ReactNode;
+}
+
+const NativeObsidianDialog: React.FC<NativeObsidianDialogProps> = ({
+  open,
+  onClose,
+  titleId,
+  title,
+  icon,
+  widthClass = 'w-[min(860px,calc(100vw-48px))]',
+  children,
+}) => {
+  const dlgRef = useRef<HTMLDialogElement | null>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  const requestAnimatedClose = async () => {
+    const el = dlgRef.current;
+    if (!el || !el.open) {
+      onCloseRef.current();
+      return;
+    }
+    if (!supportsTopLayerExit()) {
+      el.setAttribute('data-closing', '');
+      const anims = el.getAnimations({ subtree: true });
+      if (anims.length > 0) {
+        await Promise.race([
+          Promise.allSettled(anims.map((a) => a.finished)),
+          new Promise((r) => setTimeout(r, 350)),
+        ]);
+      }
+      el.removeAttribute('data-closing');
+    }
+    if (el.open) el.close();
+    onCloseRef.current();
+  };
+
+  useEffect(() => {
+    const el = dlgRef.current;
+    if (!el) return;
+    if (open && !el.open) {
+      el.showModal();
+    } else if (!open && el.open) {
+      el.close();
+    }
+  }, [open]);
+
+  useEffect(() => {
+    const el = dlgRef.current;
+    if (!el) return;
+
+    const handleCancel = (ev: Event) => {
+      ev.preventDefault();
+      void requestAnimatedClose();
+    };
+    const handleNativeClose = () => {
+      el.returnValue = '';
+      onCloseRef.current();
+    };
+
+    el.addEventListener('cancel', handleCancel);
+    el.addEventListener('close', handleNativeClose);
+
+    // Fallback light-dismiss when native `closedby="any"` is unsupported
+    let pressedOutside = false;
+    const isOutside = (e: PointerEvent) => {
+      const r = el.getBoundingClientRect();
+      return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+    };
+    const onPointerDown = (e: PointerEvent) => {
+      if (!('closedBy' in HTMLDialogElement.prototype)) {
+        pressedOutside = isOutside(e);
+      }
+    };
+    const onPointerUp = (e: PointerEvent) => {
+      if (!('closedBy' in HTMLDialogElement.prototype) && pressedOutside && isOutside(e)) {
+        void requestAnimatedClose();
+      }
+    };
+
+    el.addEventListener('pointerdown', onPointerDown);
+    el.addEventListener('pointerup', onPointerUp);
+
+    return () => {
+      el.removeEventListener('cancel', handleCancel);
+      el.removeEventListener('close', handleNativeClose);
+      el.removeEventListener('pointerdown', onPointerDown);
+      el.removeEventListener('pointerup', onPointerUp);
+    };
+  }, []);
+
+  return (
+    <dialog
+      ref={dlgRef}
+      {...({ closedby: 'any' } as Record<string, unknown>)}
+      aria-labelledby={titleId}
+      className={`obsidian-dialog ${widthClass}`}
+    >
+      <div className="flex items-center justify-between border-b border-white/[0.085] px-[18px] py-3.5">
+        <h1
+          id={titleId}
+          className="m-0 inline-flex items-center gap-2 text-[14.5px] font-semibold text-[#F1F4F8]"
+        >
+          {icon}
+          <span>{title}</span>
+        </h1>
+        <button
+          type="button"
+          aria-label="关闭弹窗"
+          onClick={() => void requestAnimatedClose()}
+          className="press-btn inline-flex h-7 w-7 items-center justify-center rounded-[6px] text-[#98A4B5] hover:bg-white/[0.08] hover:text-[#F1F4F8]"
+        >
+          <X className="h-4 w-4" strokeWidth={2} />
+        </button>
+      </div>
+      <div className="scroller min-h-0 flex-1 overflow-y-auto px-[18px] py-4">{children}</div>
+    </dialog>
+  );
+};
+
+/* =====================================================================
+ * 1. Provider Config Modal
+ * ===================================================================== */
+export interface ProviderConfigModalProps {
   open: boolean;
   data: ProvidersResponse | null;
   onClose: () => void;
@@ -60,760 +198,565 @@ export const ProviderConfigModal: React.FC<ProviderConfigModalProps> = ({
   onClose,
   onUpdated,
 }) => {
-  const [selectedPid, setSelectedPid] = useState<string>('deepseek');
-  const [baseUrl, setBaseUrl] = useState('');
-  const [originalBaseUrl, setOriginalBaseUrl] = useState('');
-  const [model, setModel] = useState('');
-  const [secretKey, setSecretKey] = useState('');
-  const [setAsDefault, setSetAsDefault] = useState(true);
-  const [roleMap, setRoleMap] = useState<Record<string, string>>({});
-  const [saving, setSaving] = useState(false);
-  const [probing, setProbing] = useState(false);
+  const [selectedId, setSelectedId] = useState<string>('deepseek');
+  const [baseUrl, setBaseUrl] = useState<string>('');
+  const [model, setModel] = useState<string>('');
+  const [apiKeyInput, setApiKeyInput] = useState<string>('');
+  const [isDefault, setIsDefault] = useState<boolean>(true);
+  const [roleOverrides, setRoleOverrides] = useState<Record<string, RoleOverrideValue>>({});
+  const [saving, setSaving] = useState<boolean>(false);
+  const [probing, setProbing] = useState<boolean>(false);
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const providers = data?.providers ?? [];
+  const activeProvider = providers.find((p) => p.provider_id === selectedId) ?? providers[0] ?? null;
 
   useEffect(() => {
     if (!open || !data) return;
-    const initialPid = data.default_provider_id || data.providers[0]?.provider_id || 'deepseek';
-    setSelectedPid(initialPid);
-    const p = data.providers.find((item) => item.provider_id === initialPid) ?? data.providers[0];
-    if (p) {
-      setBaseUrl(p.base_url);
-      setOriginalBaseUrl(p.base_url);
-      setModel(p.model);
-      setSecretKey('');
-      setSetAsDefault(p.provider_id === data.default_provider_id);
-    }
-    const nextRoles: Record<string, string> = {};
-    ROLE_LABELS.forEach((r) => {
-      nextRoles[r.key] = extractRoleProviderId(data.role_overrides?.[r.key] ?? null);
-    });
-    setRoleMap(nextRoles);
+    const defId = data.default_provider_id || providers[0]?.provider_id || 'deepseek';
+    setSelectedId(defId);
+    setRoleOverrides({ ...(data.role_overrides ?? {}) });
     setFeedback(null);
   }, [open, data]);
 
-  if (!open) return null;
-
-  const currentProvider = data?.providers.find((p) => p.provider_id === selectedPid) ?? null;
-  const baseUrlChanged =
-    originalBaseUrl.trim() !== '' && baseUrl.trim() !== originalBaseUrl.trim();
-
-  const handleSelectProvider = (pid: string) => {
-    setSelectedPid(pid);
-    const p = data?.providers.find((item) => item.provider_id === pid);
-    if (p) {
-      setBaseUrl(p.base_url);
-      setOriginalBaseUrl(p.base_url);
-      setModel(p.model);
-      setSecretKey('');
-      setSetAsDefault(p.provider_id === data?.default_provider_id);
-      setFeedback(null);
-    }
-  };
+  useEffect(() => {
+    if (!activeProvider) return;
+    setBaseUrl(activeProvider.base_url);
+    setModel(activeProvider.model);
+    setApiKeyInput('');
+    setIsDefault(data?.default_provider_id === activeProvider.provider_id);
+  }, [activeProvider?.provider_id, data?.default_provider_id]);
 
   const handleSave = async (revokeKey = false) => {
+    if (!activeProvider) return;
     setSaving(true);
     setFeedback(null);
     try {
-      const overridesPayload: Record<string, RoleOverrideValue> = {};
-      Object.entries(roleMap).forEach(([k, v]) => {
-        if (v) overridesPayload[k] = v;
-      });
-      const res = await saveProviders({
-        default_provider_id: setAsDefault ? selectedPid : data?.default_provider_id,
-        provider_id: selectedPid,
+      const updated = await saveProviders({
+        default_provider_id: isDefault ? activeProvider.provider_id : data?.default_provider_id,
+        provider_id: activeProvider.provider_id,
         base_url: baseUrl.trim(),
         model: model.trim(),
-        api_key: revokeKey ? undefined : secretKey.trim() || undefined,
+        api_key: apiKeyInput.trim() || undefined,
         revoke_key: revokeKey,
-        role_overrides: overridesPayload,
+        role_overrides: roleOverrides,
       });
-      onUpdated(res);
-      setOriginalBaseUrl(baseUrl.trim());
-      setSecretKey('');
-      setFeedback({
-        ok: true,
-        text:
-          res.message ||
-          (revokeKey
-            ? '已安全撤销并清空当前供应商本地密钥。'
-            : res.cleared_old_key
-              ? '服务地址已变更，已自动清空旧密钥并保存新配置。'
-              : '模型供应商与分角色路由配置已保存。'),
-      });
+      setApiKeyInput('');
+      onUpdated(updated);
+      setFeedback({ ok: true, text: updated.message || '供应商配置已安全保存' });
     } catch (err) {
-      setFeedback({
-        ok: false,
-        text: err instanceof Error ? err.message : '保存配置失败，请检查输入项。',
-      });
+      setFeedback({ ok: false, text: err instanceof Error ? err.message : '保存失败' });
     } finally {
       setSaving(false);
     }
   };
 
   const handleProbe = async () => {
+    if (!activeProvider) return;
     setProbing(true);
     setFeedback(null);
     try {
       const res: ProbeResponse = await probeProvider({
-        provider_id: selectedPid,
+        provider_id: activeProvider.provider_id,
         base_url: baseUrl.trim(),
         model: model.trim(),
-        api_key: secretKey.trim() || undefined,
+        api_key: apiKeyInput.trim() || undefined,
       });
       setFeedback({
         ok: res.ok,
         text: res.ok
-          ? `连通探活通过 · 模型 ${res.model} · 延迟 ${res.latency_ms ?? '-'} ms`
-          : `探活未通过：${res.message}`,
+          ? `连通探活通过（${res.latency_ms ?? 0} ms）`
+          : res.message || '连通探活未通过',
       });
     } catch (err) {
-      setFeedback({
-        ok: false,
-        text: err instanceof Error ? err.message : '连通探活失败，请检查网络或密钥。',
-      });
+      setFeedback({ ok: false, text: err instanceof Error ? err.message : '探活失败' });
     } finally {
       setProbing(false);
     }
   };
 
   return (
-    <div
-      id="modal-providers"
-      className="fixed inset-0 z-40 bg-[#141B24]/35 flex items-center justify-center p-6"
-      onClick={onClose}
+    <NativeObsidianDialog
+      open={open}
+      onClose={onClose}
+      titleId="provider-dialog-title"
+      title="多供应商模型路由与脱敏凭据配置"
+      icon={<KeyRound className="h-4 w-4 text-[#93C5FD]" strokeWidth={2} />}
+      widthClass="w-[min(780px,calc(100vw-48px))]"
     >
-      <div
-        className="w-full max-w-[780px] max-h-[86vh] bg-[#FAFBFD] rounded-[8px] border border-[rgba(20,27,36,0.14)] shadow-modal flex flex-col overflow-hidden animate-modal-settle"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="px-5 py-3.5 border-b border-[rgba(20,27,36,0.09)] flex items-center justify-between">
-          <div className="inline-flex items-center gap-2">
-            <Settings className="w-[18px] h-[18px] text-[#1D5A96]" strokeWidth={2} />
-            <h2 className="text-[15px] font-semibold text-[#141B24]">
-              多供应商模型路由与凭据安全配置
-            </h2>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="关闭窗口"
-            className="btn-ghost w-7 h-7 rounded-[6px] inline-flex items-center justify-center text-[#6D7A89]"
-          >
-            <X className="w-[16px] h-[16px]" strokeWidth={2} />
-          </button>
+      <div className="grid grid-cols-[220px_1fr] gap-4">
+        {/* Left Provider List */}
+        <div className="space-y-1.5">
+          <div className="mb-1 text-[11px] font-semibold text-[#627084]">兼容供应商预设</div>
+          {providers.map((p) => {
+            const sel = p.provider_id === activeProvider?.provider_id;
+            const isDef = data?.default_provider_id === p.provider_id;
+            return (
+              <button
+                key={p.provider_id}
+                type="button"
+                onClick={() => setSelectedId(p.provider_id)}
+                className={`press-btn flex w-full flex-col gap-0.5 rounded-[8px] border px-3 py-2 text-left ${
+                  sel
+                    ? 'border-[#3B82F6]/50 bg-[#3B82F6]/15'
+                    : 'border-white/[0.06] bg-white/[0.02] hover:bg-white/[0.05]'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-1">
+                  <span className="text-[12.5px] font-semibold text-[#F1F4F8]">{p.name}</span>
+                  <div className="inline-flex items-center gap-1">
+                    {isDef && (
+                      <span className="rounded bg-[#3B82F6] px-1.5 py-0.5 text-[9.5px] text-white">
+                        默认
+                      </span>
+                    )}
+                    <span
+                      className={`rounded px-1.5 py-0.5 text-[9.5px] ${
+                        p.configured
+                          ? 'bg-[#3E9B76]/20 text-[#86EFAC]'
+                          : 'bg-white/[0.06] text-[#98A4B5]'
+                      }`}
+                    >
+                      {p.configured ? '已配置' : '未配置'}
+                    </span>
+                  </div>
+                </div>
+                <div className="mono truncate text-[11px] text-[#98A4B5]">
+                  {p.model}
+                  {p.key_masked ? ` · ${p.key_masked}` : p.requires_key ? '' : ' · 免密钥'}
+                </div>
+              </button>
+            );
+          })}
         </div>
 
-        <div className="flex-1 overflow-y-auto p-5 grid grid-cols-12 gap-5">
-          {/* Left Preset List */}
-          <div className="col-span-5 space-y-2">
-            <div className="text-[12px] font-semibold text-[#465260] mb-1">
-              内置兼容服务预设
+        {/* Right Form */}
+        {activeProvider && (
+          <div className="space-y-3">
+            <div className="flex items-center justify-between">
+              <span className="text-[13.5px] font-semibold text-[#F1F4F8]">
+                {activeProvider.name} 参数设置
+              </span>
+              <label className="inline-flex cursor-pointer items-center gap-1.5 text-[12px] text-[#98A4B5]">
+                <input
+                  type="checkbox"
+                  checked={isDefault}
+                  onChange={(e) => setIsDefault(e.target.checked)}
+                />
+                <span>设为全局默认供应商</span>
+              </label>
             </div>
-            {(data?.providers ?? []).map((p) => {
-              const active = p.provider_id === selectedPid;
-              const isDef = p.provider_id === data?.default_provider_id;
-              return (
-                <button
-                  key={p.provider_id}
-                  type="button"
-                  onClick={() => handleSelectProvider(p.provider_id)}
-                  className={`w-full text-left p-2.5 rounded-[8px] border ${
-                    active
-                      ? 'bg-[#E8F0F8] border-[#1D5A96]'
-                      : 'bg-[#FAFBFD] border-[rgba(20,27,36,0.09)]'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[13px] font-semibold text-[#141B24]">{p.name}</span>
-                    <div className="inline-flex items-center gap-1">
-                      {isDef && (
-                        <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-[#1D5A96] text-[#FAFBFD]">
-                          默认
-                        </span>
-                      )}
-                      <span
-                        className="text-[10px] px-1.5 py-0.5 rounded-full font-medium"
-                        style={
-                          p.configured
-                            ? { backgroundColor: '#E8F4EE', color: '#2A7B5B' }
-                            : { backgroundColor: '#EAEFF3', color: '#6D7A89' }
-                        }
-                      >
-                        {p.configured ? '已配置' : '未配置'}
-                      </span>
-                    </div>
-                  </div>
-                  <div className="text-[11px] text-[#6D7A89] font-mono-num truncate mt-1">
-                    {p.model} {p.key_masked ? `· ${p.key_masked}` : ''}
-                  </div>
-                </button>
-              );
-            })}
-          </div>
 
-          {/* Right Form & Role Overrides */}
-          <div className="col-span-7 space-y-4">
-            <div className="space-y-3 p-3.5 rounded-[8px] bg-[#EAEFF3]/60 border border-[rgba(20,27,36,0.09)]">
-              <div className="flex items-center justify-between">
-                <span className="text-[13px] font-semibold text-[#141B24]">
-                  {currentProvider?.name || selectedPid} 参数设置
-                </span>
-                <label className="inline-flex items-center gap-1.5 text-[12px] text-[#465260] cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={setAsDefault}
-                    onChange={(e) => setSetAsDefault(e.target.checked)}
-                    className="accent-[#1D5A96]"
-                  />
-                  <span>设为全局默认供应商</span>
-                </label>
-              </div>
-
-              <div>
-                <label className="block text-[12px] text-[#465260] mb-1">服务地址</label>
+            <div className="grid grid-cols-2 gap-2.5">
+              <label className="flex flex-col gap-1 text-[11.5px] text-[#98A4B5]">
+                <span>服务地址</span>
                 <input
                   type="text"
                   value={baseUrl}
-                  onChange={(e) => {
-                    setBaseUrl(e.target.value);
-                    if (e.target.value.trim() !== originalBaseUrl.trim()) {
-                      setSecretKey('');
-                    }
-                  }}
-                  className="w-full h-8 px-2.5 rounded-[6px] bg-[#FAFBFD] border border-[rgba(20,27,36,0.16)] text-[12px] font-mono-num"
+                  onChange={(e) => setBaseUrl(e.target.value)}
+                  className="mono h-8 rounded-[7px] border border-white/[0.085] bg-[#06080C]/75 px-2.5 text-[12px] text-[#F1F4F8]"
                 />
-                {baseUrlChanged && (
-                  <div className="mt-1 text-[11px] text-[#B57614] inline-flex items-center gap-1">
-                    <AlertTriangle className="w-[12px] h-[12px]" strokeWidth={2} />
-                    <span>检测到服务地址变更，旧密钥将被自动清空，请重新填写访问密钥。</span>
-                  </div>
-                )}
-              </div>
-
-              <div>
-                <label className="block text-[12px] text-[#465260] mb-1">默认模型名称</label>
+              </label>
+              <label className="flex flex-col gap-1 text-[11.5px] text-[#98A4B5]">
+                <span>默认模型名称</span>
                 <input
                   type="text"
                   value={model}
                   onChange={(e) => setModel(e.target.value)}
-                  className="w-full h-8 px-2.5 rounded-[6px] bg-[#FAFBFD] border border-[rgba(20,27,36,0.16)] text-[12px] font-mono-num"
+                  className="mono h-8 rounded-[7px] border border-white/[0.085] bg-[#06080C]/75 px-2.5 text-[12px] text-[#F1F4F8]"
                 />
-              </div>
+              </label>
+            </div>
 
+            {activeProvider.requires_key && (
               <div>
-                <div className="flex items-center justify-between mb-1">
-                  <label className="text-[12px] text-[#465260] inline-flex items-center gap-1">
-                    <KeyRound className="w-[13px] h-[13px] text-[#1D5A96]" strokeWidth={2} />
-                    <span>访问密钥（仅服务端脱敏保存）</span>
-                  </label>
-                  {currentProvider?.key_masked && (
-                    <span className="text-[11px] font-mono-num text-[#2A7B5B]">
-                      当前：{currentProvider.key_masked}
-                    </span>
+                <div className="mb-1 flex items-center justify-between text-[11.5px]">
+                  <span className="text-[#98A4B5]">访问密钥（仅服务端脱敏保存）</span>
+                  {activeProvider.key_masked && (
+                    <span className="mono text-[#86EFAC]">当前：{activeProvider.key_masked}</span>
                   )}
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex gap-2">
                   <input
                     type="password"
-                    value={secretKey}
-                    onChange={(e) => setSecretKey(e.target.value)}
-                    placeholder={
-                      currentProvider?.requires_key === false
-                        ? '本地服务无需密钥'
-                        : currentProvider?.configured && !baseUrlChanged
-                          ? '留空保留当前已配置密钥，或输入新密钥覆盖'
-                          : '请输入访问密钥'
-                    }
-                    className="flex-1 h-8 px-2.5 rounded-[6px] bg-[#FAFBFD] border border-[rgba(20,27,36,0.16)] text-[12px] font-mono-num"
+                    value={apiKeyInput}
+                    onChange={(e) => setApiKeyInput(e.target.value)}
+                    placeholder="留空保留当前已配置密钥，或输入新密钥覆盖"
+                    className="h-8 flex-1 rounded-[7px] border border-white/[0.085] bg-[#06080C]/75 px-2.5 text-[12px] text-[#F1F4F8]"
                   />
-                  {currentProvider?.configured && currentProvider?.requires_key && (
+                  {activeProvider.configured && (
                     <button
                       type="button"
                       disabled={saving}
-                      onClick={() => handleSave(true)}
-                      className="btn-surface h-8 px-2.5 rounded-[6px] text-[12px] text-[#B42C32] inline-flex items-center gap-1 shrink-0"
+                      onClick={() => void handleSave(true)}
+                      className="press-btn inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-[7px] border border-[#E5484D]/40 bg-[#E5484D]/12 px-2.5 text-[11.5px] text-[#FCA5A5] hover:bg-[#E5484D]/22"
                     >
-                      <Trash2 className="w-[13px] h-[13px]" strokeWidth={2} />
+                      <Trash2 className="h-3.5 w-3.5" strokeWidth={2} />
                       <span>撤销密钥</span>
                     </button>
                   )}
                 </div>
               </div>
-            </div>
+            )}
 
-            {/* Role Routing Overrides */}
-            <div className="space-y-2">
-              <div className="text-[12px] font-semibold text-[#465260]">
-                分角色路由覆盖（留空则继承全局默认供应商）
+            {/* Per-Role Routing */}
+            <div className="border-t border-white/[0.07] pt-2.5">
+              <div className="mb-2 text-[11.5px] font-medium text-[#98A4B5]">
+                分角色路由覆盖（留空继承全局默认）
               </div>
-              <div className="grid grid-cols-1 gap-1.5">
-                {ROLE_LABELS.map((r) => (
-                  <div
-                    key={r.key}
-                    className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[6px] bg-[#FAFBFD] border border-[rgba(20,27,36,0.09)]"
-                  >
-                    <span className="text-[12px] text-[#141B24]">{r.label}</span>
-                    <select
-                      value={roleMap[r.key] || ''}
-                      onChange={(e) =>
-                        setRoleMap((prev) => ({ ...prev, [r.key]: e.target.value }))
-                      }
-                      className="h-7 px-2 rounded-[4px] bg-[#EAEFF3] border border-[rgba(20,27,36,0.12)] text-[12px] text-[#141B24]"
-                    >
-                      <option value="">跟随全局默认</option>
-                      {(data?.providers ?? []).map((p) => (
-                        <option key={p.provider_id} value={p.provider_id}>
-                          {p.name}（{p.model}）
+              <div className="space-y-1.5">
+                {ROLE_LABELS.map((r) => {
+                  const cur = roleOverrides[r.key];
+                  const val = typeof cur === 'string' ? cur : cur?.provider_id || '';
+                  return (
+                    <div key={r.key} className="flex items-center justify-between gap-3">
+                      <span className="text-[12px] text-[#98A4B5]">{r.label}</span>
+                      <select
+                        value={val}
+                        onChange={(e) =>
+                          setRoleOverrides((prev) => ({
+                            ...prev,
+                            [r.key]: e.target.value || null,
+                          }))
+                        }
+                        className="h-7 w-[220px] rounded-[6px] border border-white/[0.085] bg-[#06080C]/75 px-2 text-[11.5px] text-[#F1F4F8]"
+                      >
+                        <option value="" className="bg-[#10151E]">
+                          跟随全局默认
                         </option>
-                      ))}
-                    </select>
-                  </div>
-                ))}
+                        {providers.map((p) => (
+                          <option key={p.provider_id} value={p.provider_id} className="bg-[#10151E]">
+                            {p.name} ({p.model})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  );
+                })}
               </div>
             </div>
 
             {feedback && (
               <div
-                className={`p-2.5 rounded-[6px] text-[12px] inline-flex items-center gap-2 w-full ${
+                className={`rounded-[7px] border px-3 py-2 text-[12px] ${
                   feedback.ok
-                    ? 'bg-[#E8F4EE] text-[#2A7B5B]'
-                    : 'bg-[#FBE9EA] text-[#B42C32]'
+                    ? 'border-[#3E9B76]/40 bg-[#3E9B76]/14 text-[#86EFAC]'
+                    : 'border-[#E5484D]/40 bg-[#E5484D]/14 text-[#FCA5A5]'
                 }`}
               >
-                {feedback.ok ? (
-                  <CheckCircle2 className="w-[15px] h-[15px] shrink-0" strokeWidth={2} />
-                ) : (
-                  <XCircle className="w-[15px] h-[15px] shrink-0" strokeWidth={2} />
-                )}
-                <span>{feedback.text}</span>
+                {feedback.text}
               </div>
             )}
-          </div>
-        </div>
 
-        <div className="px-5 py-3 border-t border-[rgba(20,27,36,0.09)] bg-[#EAEFF3]/50 flex items-center justify-between">
-          <button
-            id="btn-probe-provider"
-            type="button"
-            disabled={probing || saving}
-            onClick={handleProbe}
-            className="btn-surface h-8 px-3.5 rounded-[6px] text-[13px] font-medium inline-flex items-center gap-1.5"
-          >
-            <RefreshCw className={`w-[14px] h-[14px] ${probing ? 'animate-spin' : ''}`} strokeWidth={2} />
-            <span>{probing ? '探活检测中...' : '测试连通探活'}</span>
-          </button>
+            <div className="flex items-center justify-between border-t border-white/[0.07] pt-3">
+              <button
+                type="button"
+                disabled={probing}
+                onClick={() => void handleProbe()}
+                className="press-btn inline-flex h-8 items-center gap-1.5 rounded-[7px] border border-white/[0.1] bg-white/[0.045] px-3 text-[12px] text-[#F1F4F8] hover:bg-white/[0.09] disabled:opacity-45"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${probing ? 'animate-spin' : ''}`} strokeWidth={2} />
+                <span>{probing ? '探活中' : '测试连通探活'}</span>
+              </button>
 
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={onClose}
-              className="btn-surface h-8 px-3.5 rounded-[6px] text-[13px] font-medium"
-            >
-              关闭
-            </button>
-            <button
-              id="btn-save-provider"
-              type="button"
-              disabled={saving}
-              onClick={() => handleSave(false)}
-              className="btn-accent h-8 px-4 rounded-[6px] text-[13px] font-semibold"
-            >
-              {saving ? '保存中...' : '保存配置'}
-            </button>
+              <div className="inline-flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="press-btn h-8 rounded-[7px] border border-white/[0.085] px-3 text-[12px] text-[#98A4B5] hover:bg-white/[0.06] hover:text-[#F1F4F8]"
+                >
+                  关闭
+                </button>
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => void handleSave(false)}
+                  className="press-btn h-8 rounded-[7px] bg-[#3B82F6] px-3.5 text-[12px] font-medium text-white hover:bg-[#2563EB] disabled:opacity-45"
+                >
+                  {saving ? '保存中' : '保存配置'}
+                </button>
+              </div>
+            </div>
           </div>
-        </div>
+        )}
       </div>
-    </div>
+    </NativeObsidianDialog>
   );
 };
 
-/* ============================================================================
- * 2. CodeDiffModal
- * ========================================================================== */
-interface CodeDiffModalProps {
+/* =====================================================================
+ * 2. Code Red/Green Diff Modal
+ * ===================================================================== */
+export interface CodeDiffModalProps {
   open: boolean;
   diffData: DiffResponse | null;
   onClose: () => void;
 }
 
 export const CodeDiffModal: React.FC<CodeDiffModalProps> = ({ open, diffData, onClose }) => {
-  const [selectedRound, setSelectedRound] = useState<number>(0);
+  const revisions = diffData?.revisions ?? [];
+  const reviews = diffData?.reviews ?? [];
+  const [selectedRound, setSelectedRound] = useState<number>(1);
 
   useEffect(() => {
-    if (!open || !diffData || diffData.revisions.length === 0) return;
-    setSelectedRound(diffData.revisions[diffData.revisions.length - 1].round);
-  }, [open, diffData]);
+    if (revisions.length > 0) {
+      setSelectedRound(revisions[revisions.length - 1].round);
+    }
+  }, [revisions.length, open]);
 
-  if (!open) return null;
-
-  const revisions = diffData?.revisions ?? [];
-  const activeRev = revisions.find((r) => r.round === selectedRound) ?? revisions[revisions.length - 1] ?? null;
-  const reviews = diffData?.reviews ?? [];
+  const activeRev = revisions.find((r) => r.round === selectedRound) ?? revisions[0] ?? null;
+  const diffLines = (activeRev?.diff_from_prev || '').split('\n').filter((l) => l.length > 0);
+  const codeLines = (activeRev?.code_text || '').split('\n');
 
   return (
-    <div
-      id="modal-code-diff"
-      className="fixed inset-0 z-40 bg-[#141B24]/35 flex items-center justify-center p-6"
-      onClick={onClose}
+    <NativeObsidianDialog
+      open={open}
+      onClose={onClose}
+      titleId="diff-dialog-title"
+      title="计算脚本多轮迭代红绿差异与归因审阅"
+      icon={<GitCompare className="h-4 w-4 text-[#93C5FD]" strokeWidth={2} />}
+      widthClass="w-[min(920px,calc(100vw-48px))]"
     >
-      <div
-        className="w-full max-w-[1040px] h-[82vh] bg-[#FAFBFD] rounded-[8px] border border-[rgba(20,27,36,0.14)] shadow-modal flex flex-col overflow-hidden animate-modal-settle"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="px-5 py-3.5 border-b border-[rgba(20,27,36,0.09)] flex items-center justify-between">
-          <div className="inline-flex items-center gap-2">
-            <GitCompare className="w-[18px] h-[18px] text-[#1D5A96]" strokeWidth={2} />
-            <h2 className="text-[15px] font-semibold text-[#141B24]">
-              计算脚本多轮迭代红绿差异与归因审阅
-            </h2>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="关闭差异窗口"
-            className="btn-ghost w-7 h-7 rounded-[6px] inline-flex items-center justify-center text-[#6D7A89]"
-          >
-            <X className="w-[16px] h-[16px]" strokeWidth={2} />
-          </button>
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <div className="inline-flex items-center gap-1.5">
+          {revisions.map((rev) => (
+            <button
+              key={rev.round}
+              type="button"
+              onClick={() => setSelectedRound(rev.round)}
+              className={`press-btn mono h-7 rounded-[6px] border px-2.5 text-[11.5px] ${
+                rev.round === activeRev?.round
+                  ? 'border-[#3B82F6]/50 bg-[#3B82F6] text-white'
+                  : 'border-white/[0.085] bg-white/[0.04] text-[#98A4B5] hover:text-[#F1F4F8]'
+              }`}
+            >
+              第 {rev.round} 轮 ({rev.line_count} 行)
+            </button>
+          ))}
         </div>
 
-        <div className="px-5 py-2.5 border-b border-[rgba(20,27,36,0.09)] bg-[#EAEFF3]/60 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-1.5">
-            {revisions.map((rev) => (
-              <button
-                key={rev.round}
-                type="button"
-                onClick={() => setSelectedRound(rev.round)}
-                className={`h-7 px-3 rounded-[6px] text-[12px] font-mono-num font-medium border ${
-                  activeRev?.round === rev.round
-                    ? 'bg-[#1D5A96] text-[#FAFBFD] border-[#1D5A96]'
-                    : 'bg-[#FAFBFD] text-[#465260] border-[rgba(20,27,36,0.12)]'
-                }`}
-              >
-                第 {rev.round} 轮（{rev.line_count} 行）
-              </button>
-            ))}
+        {activeRev && (
+          <div className="mono text-[11.5px] text-[#98A4B5]">
+            安全门禁：{activeRev.ast_passed ? '通过' : '拦截'} · 退出码：{activeRev.exit_code ?? 0} · 耗时：
+            {activeRev.exec_ms ?? 0} ms
           </div>
-          {activeRev && (
-            <div className="text-[12px] font-mono-num text-[#465260]">
-              安全门禁：{activeRev.ast_passed ? '通过' : '拦截'} · 退出码：{activeRev.exit_code ?? '-'} · 耗时：
-              {activeRev.exec_ms ?? '-'} ms
-            </div>
-          )}
+        )}
+      </div>
+
+      {reviews.map((rev) => (
+        <div
+          key={`${rev.round}-${rev.error_code}`}
+          className="mb-3 rounded-[8px] border border-[#DF6B3B]/35 bg-[#DF6B3B]/10 px-3 py-2.5"
+        >
+          <div className="text-[12.5px] font-semibold text-[#FDBA74]">
+            第 {rev.round} 轮归因驳回 · {rev.error_code} · 退回目标：
+            {AGENT_TARGET_ZH[rev.target_agent] ?? rev.target_agent}
+          </div>
+          <div className="mt-1 text-[12px] text-[#98A4B5]">根因：{rev.root_cause}</div>
+          <div className="mt-0.5 text-[12px] text-[#CBD5E1]">修复指令：{rev.fix_instructions}</div>
         </div>
+      ))}
 
-        <div className="flex-1 overflow-y-auto p-5 grid grid-cols-12 gap-4">
-          {/* Reviewer Attribution */}
-          {reviews.length > 0 && (
-            <div className="col-span-12 space-y-2">
-              {reviews.map((rv, idx) => (
-                <div
-                  key={idx}
-                  className="p-3 rounded-[8px] bg-[#FCECE5] border border-[#C75126] text-[12px] space-y-1"
-                >
-                  <div className="font-semibold text-[#C75126] font-mono-num">
-                    第 {rv.round} 轮归因驳回 · {rv.error_code} · 退回目标：
-                    {TARGET_AGENT_CN[rv.target_agent] || rv.target_agent}
-                  </div>
-                  <div className="text-[#141B24]">根因说明：{rv.root_cause}</div>
-                  <div className="text-[#465260]">修复指令：{rv.fix_instructions}</div>
-                </div>
-              ))}
-            </div>
-          )}
-
-          {/* Red/Green Diff */}
-          <div className="col-span-6 flex flex-col border border-[rgba(20,27,36,0.12)] rounded-[8px] overflow-hidden">
-            <div className="px-3 py-2 bg-[#EAEFF3] text-[12px] font-semibold text-[#141B24]">
-              相对上一轮红绿代码差异
-            </div>
-            <pre className="flex-1 p-3 text-[11px] leading-[1.6] font-mono-num overflow-auto bg-[#FAFBFD]">
-              {(activeRev?.diff_from_prev || '本轮为首轮生成脚本或未发生代码变更。')
-                .split('\n')
-                .map((line, i) => {
-                  const cls =
-                    line.startsWith('+') && !line.startsWith('+++')
-                      ? 'bg-[#E8F4EE] text-[#2A7B5B]'
-                      : line.startsWith('-') && !line.startsWith('---')
-                        ? 'bg-[#FBE9EA] text-[#B42C32]'
-                        : line.startsWith('@@')
-                          ? 'bg-[#E8F0F8] text-[#1D5A96] font-semibold'
-                          : 'text-[#465260]';
-                  return (
-                    <div key={i} className={`px-1 ${cls}`}>
-                      {line || ' '}
-                    </div>
-                  );
-                })}
-            </pre>
-          </div>
-
-          {/* Full Code of Selected Round */}
-          <div className="col-span-6 flex flex-col border border-[rgba(20,27,36,0.12)] rounded-[8px] overflow-hidden">
-            <div className="px-3 py-2 bg-[#EAEFF3] text-[12px] font-semibold text-[#141B24]">
-              第 {activeRev?.round ?? 1} 轮完整脚本（calc_agent.py）
-            </div>
-            <pre className="flex-1 p-3 text-[11px] leading-[1.6] font-mono-num overflow-auto bg-[#FAFBFD]">
-              {(activeRev?.code_text || '# 暂无脚本源码')
-                .split('\n')
-                .map((line, i) => (
+      <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
+        <div>
+          <div className="mb-1.5 text-[11.5px] text-[#627084]">相对上一轮红绿差异</div>
+          <div className="scroller max-h-[340px] overflow-auto rounded-[8px] border border-white/[0.08] bg-[#05070B]/90 p-2.5 font-mono text-[11px] leading-[1.6]">
+            {diffLines.length === 0 ? (
+              <div className="text-[#627084]">本轮为初始生成版本，无上一轮差异。</div>
+            ) : (
+              diffLines.map((line, i) => {
+                const isAdd = line.startsWith('+') && !line.startsWith('+++');
+                const isDel = line.startsWith('-') && !line.startsWith('---');
+                return (
                   <div
                     key={i}
-                    className={`px-1 ${
-                      line.includes('@rule[') ? 'bg-[#E8F0F8] text-[#1D5A96] font-semibold' : 'text-[#141B24]'
+                    className={`whitespace-pre px-1.5 ${
+                      isAdd
+                        ? 'bg-[#3E9B76]/20 text-[#BBF7D0]'
+                        : isDel
+                        ? 'bg-[#E5484D]/20 text-[#FECACA]'
+                        : 'text-[#98A4B5]'
                     }`}
                   >
-                    <span className="inline-block w-8 text-[#6D7A89] select-none">{i + 1}</span>
-                    <span>{line}</span>
+                    {line}
                   </div>
-                ))}
-            </pre>
+                );
+              })
+            )}
+          </div>
+        </div>
+
+        <div>
+          <div className="mb-1.5 text-[11.5px] text-[#627084]">
+            第 {activeRev?.round ?? 1} 轮完整计算脚本（calc_agent.py）
+          </div>
+          <div className="scroller max-h-[340px] overflow-auto rounded-[8px] border border-white/[0.08] bg-[#05070B]/90 p-2.5 font-mono text-[11px] leading-[1.6] text-[#CBD5E1]">
+            {codeLines.map((line, i) => (
+              <div
+                key={i}
+                className={`flex gap-2.5 whitespace-pre ${
+                  line.includes('@rule[') ? 'bg-[#3B82F6]/15 text-[#93C5FD]' : ''
+                }`}
+              >
+                <span className="min-w-[26px] select-none text-right text-[#627084]">{i + 1}</span>
+                <span>{line}</span>
+              </div>
+            ))}
           </div>
         </div>
       </div>
-    </div>
+    </NativeObsidianDialog>
   );
 };
 
-/* ============================================================================
- * 3. CompareRunsModal
- * ========================================================================== */
-interface CompareRunsModalProps {
+/* =====================================================================
+ * 3. Dual-Run Deterministic Compare Modal
+ * ===================================================================== */
+export interface CompareRunsModalProps {
   open: boolean;
   data: CompareRunsResponse | null;
-  loading: boolean;
   onClose: () => void;
 }
 
-export const CompareRunsModal: React.FC<CompareRunsModalProps> = ({
-  open,
-  data,
-  loading,
-  onClose,
-}) => {
-  if (!open) return null;
-
+export const CompareRunsModal: React.FC<CompareRunsModalProps> = ({ open, data, onClose }) => {
   return (
-    <div
-      id="modal-compare-runs"
-      className="fixed inset-0 z-40 bg-[#141B24]/35 flex items-center justify-center p-6"
-      onClick={onClose}
+    <NativeObsidianDialog
+      open={open}
+      onClose={onClose}
+      titleId="compare-dialog-title"
+      title="双历史运行确定性一致性对比"
+      icon={<GitCompareArrows className="h-4 w-4 text-[#93C5FD]" strokeWidth={2} />}
+      widthClass="w-[min(760px,calc(100vw-48px))]"
     >
-      <div
-        className="w-full max-w-[760px] max-h-[82vh] bg-[#FAFBFD] rounded-[8px] border border-[rgba(20,27,36,0.14)] shadow-modal flex flex-col overflow-hidden animate-modal-settle"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="px-5 py-3.5 border-b border-[rgba(20,27,36,0.09)] flex items-center justify-between">
-          <div className="inline-flex items-center gap-2">
-            <GitCompare className="w-[18px] h-[18px] text-[#1D5A96]" strokeWidth={2} />
-            <h2 className="text-[15px] font-semibold text-[#141B24]">
-              双历史运行确定性一致性对比
-            </h2>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="关闭对比窗口"
-            className="btn-ghost w-7 h-7 rounded-[6px] inline-flex items-center justify-center text-[#6D7A89]"
+      {!data ? (
+        <div className="py-8 text-center text-[13px] text-[#98A4B5]">正在读取双运行对比结果...</div>
+      ) : (
+        <div className="space-y-3.5">
+          <div
+            className={`flex items-center justify-between rounded-[8px] border px-3.5 py-2.5 text-[12.5px] ${
+              data.all_identical
+                ? 'border-[#3E9B76]/45 bg-[#3E9B76]/14 text-[#86EFAC]'
+                : 'border-[#DF6B3B]/45 bg-[#DF6B3B]/14 text-[#FDBA74]'
+            }`}
           >
-            <X className="w-[16px] h-[16px]" strokeWidth={2} />
-          </button>
-        </div>
+            <span className="inline-flex items-center gap-1.5 font-semibold">
+              <CheckCircle2 className="h-4 w-4" strokeWidth={2} />
+              <span>
+                {data.all_identical
+                  ? '两次运行输出结果 100% 一致，逐环零偏差'
+                  : `发现 ${data.ring_mismatch_count} 处环级差异`}
+              </span>
+            </span>
+            <span className="mono text-[11px]">
+              输入指纹：{data.same_input_hash ? '一致' : '不同'} · 输出指纹：
+              {data.same_result_hash ? '一致' : '不同'}
+            </span>
+          </div>
 
-        <div className="flex-1 overflow-y-auto p-5 space-y-4">
-          {loading || !data ? (
-            <div className="py-12 text-center text-[13px] text-[#6D7A89]">
-              正在比对两次运行的逐环结果与完整性指纹...
-            </div>
-          ) : (
-            <>
+          <div className="grid grid-cols-2 gap-3">
+            {[
+              { tag: '运行 A', run: data.run_a },
+              { tag: '运行 B', run: data.run_b },
+            ].map(({ tag, run }) => (
               <div
-                className={`p-3 rounded-[8px] border flex items-center justify-between ${
-                  data.all_identical
-                    ? 'bg-[#E8F4EE] border-[#2A7B5B] text-[#2A7B5B]'
-                    : 'bg-[#FBF3E2] border-[#B57614] text-[#B57614]'
-                }`}
+                key={tag}
+                className="rounded-[8px] border border-white/[0.08] bg-white/[0.025] p-3"
               >
-                <div className="inline-flex items-center gap-2 text-[13px] font-semibold">
-                  <CheckCircle2 className="w-[16px] h-[16px]" strokeWidth={2} />
-                  <span>
-                    {data.all_identical
-                      ? '两次运行输出结果 100% 一致，逐环零偏差'
-                      : `检测到 ${data.ring_mismatch_count} 环或汇总指标存在差异`}
-                  </span>
+                <div className="text-[12.5px] font-semibold text-[#F1F4F8]">
+                  {tag} · {run.preset_label || run.dataset_name || run.dataset_id}
                 </div>
-                <span className="text-[12px] font-mono-num">
-                  输入指纹：{data.same_input_hash ? '一致' : '不同'} · 输出指纹：
-                  {data.same_result_hash ? '一致' : '不同'}
-                </span>
+                <div className="mono mt-1 text-[11px] text-[#98A4B5]">
+                  轮次：{run.rounds} 轮 · 耗时：{run.duration_s?.toFixed(3) ?? '0.000'}s
+                </div>
               </div>
+            ))}
+          </div>
 
-              <div className="grid grid-cols-2 gap-3 text-[12px]">
-                <div className="p-3 rounded-[8px] bg-[#EAEFF3]/70 space-y-1 font-mono-num">
-                  <div className="font-semibold text-[#141B24]">
-                    运行 A · {data.run_a.preset_label || data.run_a.dataset_name || data.run_a.dataset_id}
-                  </div>
-                  <div className="text-[#465260]">编号：{data.run_a.run_id.slice(0, 12)}</div>
-                  <div className="text-[#465260]">
-                    轮次：{data.run_a.rounds} 轮 · 耗时：{data.run_a.duration_s ?? '-'}s
-                  </div>
-                </div>
-                <div className="p-3 rounded-[8px] bg-[#EAEFF3]/70 space-y-1 font-mono-num">
-                  <div className="font-semibold text-[#141B24]">
-                    运行 B · {data.run_b.preset_label || data.run_b.dataset_name || data.run_b.dataset_id}
-                  </div>
-                  <div className="text-[#465260]">编号：{data.run_b.run_id.slice(0, 12)}</div>
-                  <div className="text-[#465260]">
-                    轮次：{data.run_b.rounds} 轮 · 耗时：{data.run_b.duration_s ?? '-'}s
-                  </div>
-                </div>
-              </div>
-
-              <div className="border border-[rgba(20,27,36,0.09)] rounded-[8px] overflow-hidden">
-                <table className="w-full text-[12px] font-mono-num">
-                  <thead className="bg-[#EAEFF3] text-[#465260]">
-                    <tr>
-                      <th className="py-2 px-3 text-left font-medium">核心指标</th>
-                      <th className="py-2 px-3 text-right font-medium">运行 A</th>
-                      <th className="py-2 px-3 text-right font-medium">运行 B</th>
-                      <th className="py-2 px-3 text-right font-medium">差值</th>
-                      <th className="py-2 px-3 text-center font-medium">判定</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[rgba(20,27,36,0.08)] bg-[#FAFBFD]">
-                    {data.metrics_diff.map((row) => (
-                      <tr key={row.key}>
-                        <td className="py-2 px-3 text-[#141B24] font-sans">{row.label}</td>
-                        <td className="py-2 px-3 text-right text-[#141B24]">{row.val_a ?? '-'}</td>
-                        <td className="py-2 px-3 text-right text-[#141B24]">{row.val_b ?? '-'}</td>
-                        <td className="py-2 px-3 text-right text-[#465260]">
-                          {row.abs_diff !== null ? row.abs_diff : row.match ? '0' : '不同'}
-                        </td>
-                        <td className="py-2 px-3 text-center">
-                          <span
-                            className="px-2 py-0.5 rounded-full text-[11px] font-semibold"
-                            style={
-                              row.match
-                                ? { backgroundColor: '#E8F4EE', color: '#2A7B5B' }
-                                : { backgroundColor: '#FCECE5', color: '#C75126' }
-                            }
-                          >
-                            {row.match ? '一致' : '偏差'}
-                          </span>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </>
-          )}
+          <div className="overflow-hidden rounded-[8px] border border-white/[0.08]">
+            <table className="w-full border-collapse text-left text-[12px]">
+              <thead>
+                <tr className="border-b border-white/[0.08] bg-white/[0.03] text-[#98A4B5]">
+                  <th className="px-3 py-2 font-medium">核心指标</th>
+                  <th className="px-3 py-2 font-medium">运行 A</th>
+                  <th className="px-3 py-2 font-medium">运行 B</th>
+                  <th className="px-3 py-2 font-medium">差值</th>
+                  <th className="px-3 py-2 font-medium">判定</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.metrics_diff.map((row) => (
+                  <tr key={row.key} className="border-b border-white/[0.05] last:border-b-0">
+                    <td className="px-3 py-2 text-[#F1F4F8]">{row.label}</td>
+                    <td className="mono px-3 py-2 text-[#CBD5E1]">{row.val_a ?? '无'}</td>
+                    <td className="mono px-3 py-2 text-[#CBD5E1]">{row.val_b ?? '无'}</td>
+                    <td className="mono px-3 py-2 text-[#98A4B5]">{row.abs_diff ?? 0}</td>
+                    <td className="px-3 py-2">
+                      <span
+                        className={`rounded px-1.5 py-0.5 text-[11px] ${
+                          row.match
+                            ? 'bg-[#3E9B76]/20 text-[#86EFAC]'
+                            : 'bg-[#E5484D]/20 text-[#FCA5A5]'
+                        }`}
+                      >
+                        {row.match ? '一致' : '偏差'}
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
-      </div>
-    </div>
+      )}
+    </NativeObsidianDialog>
   );
 };
 
-/* ============================================================================
- * 4. RulesViewerModal
- * ========================================================================== */
-interface RulesViewerModalProps {
+/* =====================================================================
+ * 4. National Standard Rules Modal
+ * ===================================================================== */
+export interface RulesModalProps {
   open: boolean;
   rules: RulesResponse | null;
   onClose: () => void;
 }
 
-export const RulesViewerModal: React.FC<RulesViewerModalProps> = ({ open, rules, onClose }) => {
-  if (!open) return null;
-
-  const clauses = Object.entries(rules?.clauses ?? {});
-  const redlines = Object.entries(rules?.redlines_5012?.items ?? {});
-
+export const RulesModal: React.FC<RulesModalProps> = ({ open, rules, onClose }) => {
+  const clauseList = Object.entries(rules?.clauses ?? {});
   return (
-    <div
-      id="modal-rules-viewer"
-      className="fixed inset-0 z-40 bg-[#141B24]/35 flex items-center justify-center p-6"
-      onClick={onClose}
+    <NativeObsidianDialog
+      open={open}
+      onClose={onClose}
+      titleId="rules-dialog-title"
+      title={`国家标准规则快照 · ${rules?.title || 'T/CECS 788-2020'}`}
+      icon={<BookOpen className="h-4 w-4 text-[#93C5FD]" strokeWidth={2} />}
+      widthClass="w-[min(800px,calc(100vw-48px))]"
     >
-      <div
-        className="w-full max-w-[820px] max-h-[84vh] bg-[#FAFBFD] rounded-[8px] border border-[rgba(20,27,36,0.14)] shadow-modal flex flex-col overflow-hidden animate-modal-settle"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="px-5 py-3.5 border-b border-[rgba(20,27,36,0.09)] flex items-center justify-between">
-          <div className="inline-flex items-center gap-2">
-            <BookOpen className="w-[18px] h-[18px] text-[#1D5A96]" strokeWidth={2} />
-            <h2 className="text-[15px] font-semibold text-[#141B24]">
-              国标与学术规则快照查阅 · {rules?.version || 'cecs788_v1.0'}
-            </h2>
+      {!rules ? (
+        <div className="py-8 text-center text-[13px] text-[#98A4B5]">正在加载规范条文...</div>
+      ) : (
+        <div className="space-y-3">
+          <div className="mono rounded-[8px] border border-white/[0.08] bg-white/[0.025] px-3 py-2 text-[11.5px] text-[#98A4B5]">
+            规则版本：{rules.version} · 来源：{rules.source}
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="关闭条款窗口"
-            className="btn-ghost w-7 h-7 rounded-[6px] inline-flex items-center justify-center text-[#6D7A89]"
-          >
-            <X className="w-[16px] h-[16px]" strokeWidth={2} />
-          </button>
-        </div>
-
-        <div className="flex-1 overflow-y-auto p-5 space-y-4">
-          <div className="p-3 rounded-[8px] bg-[#E8F0F8] text-[12px] text-[#141B24] space-y-1">
-            <div className="font-semibold text-[#1D5A96]">{rules?.title}</div>
-            <div className="text-[#465260]">来源依据：{rules?.source}</div>
-            <div className="font-mono-num text-[#465260]">
-              默认几何参数：外径 {String(rules?.geometry_defaults?.outer_diameter_mm ?? 6200)} mm · 内径{' '}
-              {String(rules?.geometry_defaults?.inner_diameter_mm ?? 5500)} mm · 环宽{' '}
-              {String(rules?.geometry_defaults?.ring_width_mm ?? 1200)} mm
-            </div>
-          </div>
-
-          {redlines.length > 0 && (
-            <div className="space-y-1.5">
-              <div className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-[#C75126]">
-                <ShieldAlert className="w-[15px] h-[15px]" strokeWidth={2} />
-                <span>第 5.0.12 条六类强制安全红线（命中即强制 ≥ 4 级）</span>
-              </div>
-              <div className="grid grid-cols-2 gap-2">
-                {redlines.map(([code, desc]) => (
-                  <div
-                    key={code}
-                    className="p-2.5 rounded-[6px] bg-[#FCECE5]/70 border border-[rgba(199,81,38,0.22)] text-[12px]"
-                  >
-                    <span className="font-mono-num font-bold text-[#C75126] mr-1.5">{code}</span>
-                    <span className="text-[#141B24]">{desc}</span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
           <div className="space-y-2">
-            <div className="text-[13px] font-semibold text-[#141B24]">
-              已通过启动强校验的核心条文（共 {clauses.length} 条）
-            </div>
-            <div className="space-y-2">
-              {clauses.map(([id, c]) => (
-                <div
-                  key={id}
-                  className="p-3 rounded-[8px] bg-[#FAFBFD] border border-[rgba(20,27,36,0.09)] space-y-1"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[13px] font-semibold text-[#141B24]">
-                      <span className="font-mono-num text-[#1D5A96] mr-2">{id}</span>
-                      {c.title}
-                    </span>
-                    <span className="text-[11px] font-mono-num px-2 py-0.5 rounded-[4px] bg-[#EAEFF3] text-[#465260] shrink-0">
-                      {c.page}
-                    </span>
-                  </div>
-                  <div className="text-[11px] text-[#6D7A89]">{c.source}</div>
-                  <div className="text-[12px] text-[#465260] leading-[1.6]">{c.excerpt}</div>
+            {clauseList.map(([id, item]) => (
+              <div
+                key={id}
+                className="rounded-[8px] border border-white/[0.07] bg-white/[0.02] p-3"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[12.5px] font-semibold text-[#F1F4F8]">{item.title}</span>
+                  <span className="mono shrink-0 rounded bg-white/[0.06] px-1.5 py-0.5 text-[10.5px] text-[#93C5FD]">
+                    {id} · {item.page}
+                  </span>
                 </div>
-              ))}
-            </div>
+                <p className="mt-1.5 text-[12px] leading-relaxed text-[#98A4B5]">{item.excerpt}</p>
+              </div>
+            ))}
           </div>
         </div>
-      </div>
-    </div>
+      )}
+    </NativeObsidianDialog>
   );
 };

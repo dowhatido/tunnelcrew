@@ -1,318 +1,225 @@
 import React, { useMemo } from 'react';
-import { GRADE_COLORS, SEGMENT_BLOCKS, SEGMENT_BLOCK_NAMES, UNEVALUATED_COLOR } from '../constants';
-import type {
-  CountermeasureSection,
-  GradeFilter,
-  RingEvalResult,
-  VisionEvidence,
-} from '../types';
+import { GRADE_COLORS, SEGMENT_BLOCKS } from '../constants';
+import type { CountermeasureSection, GradeFilter, LiveRingGrade, RingEvalResult } from '../types';
 
-interface UnfoldCanvas2DProps {
-  rings: number[];
-  ringResultMap: Map<number, RingEvalResult>;
-  liveGrades: Map<number, number>;
-  liveRedlineRings: Set<number>;
-  anomalyRings: Set<number>;
-  sections: CountermeasureSection[];
-  photos: VisionEvidence[];
-  gradeFilter: GradeFilter;
+export interface UnfoldCanvas2DProps {
+  allRings: number[];
+  ringResults: RingEvalResult[];
+  liveRingGrades: LiveRingGrade[];
+  countermeasureSections: CountermeasureSection[];
+  filterGrade: GradeFilter;
   selectedRingId: number | null;
-  onSelectRing: (ringId: number) => void;
-}
-
-function matchesFilter(grade: number | null, filter: GradeFilter): boolean {
-  if (filter === 'all') return true;
-  if (grade === null) return false;
-  if (filter === '1-2') return grade === 1 || grade === 2;
-  return String(grade) === filter;
+  inspectorCollapsed: boolean;
+  onSelectRing: (ringId: number, blockId?: string) => void;
 }
 
 export const UnfoldCanvas2D: React.FC<UnfoldCanvas2DProps> = ({
-  rings,
-  ringResultMap,
-  liveGrades,
-  liveRedlineRings,
-  anomalyRings,
-  sections,
-  photos,
-  gradeFilter,
+  allRings,
+  ringResults,
+  liveRingGrades,
+  countermeasureSections,
+  filterGrade,
   selectedRingId,
+  inspectorCollapsed,
   onSelectRing,
 }) => {
-  const ringList = useMemo(
-    () => (rings.length > 0 ? rings : Array.from({ length: 81 }, (_, i) => 100 + i)),
-    [rings]
-  );
+  const resultByRing = useMemo(() => new Map(ringResults.map((r) => [r.ring_id, r])), [ringResults]);
+  const liveByRing = useMemo(() => new Map(liveRingGrades.map((g) => [g.ring_id, g])), [liveRingGrades]);
 
-  const visibleRings = useMemo(() => {
-    if (gradeFilter === 'all') return ringList;
-    return ringList.filter((rid) => {
-      const g = ringResultMap.get(rid)?.thir ?? liveGrades.get(rid) ?? null;
-      return matchesFilter(g, gradeFilter);
+  const baseRings = useMemo(() => {
+    if (allRings.length > 0) return allRings;
+    if (ringResults.length > 0) return ringResults.map((r) => r.ring_id);
+    return Array.from({ length: 81 }, (_, i) => 100 + i);
+  }, [allRings, ringResults]);
+
+  const filteredRings = useMemo(() => {
+    return baseRings.filter((rid) => {
+      if (filterGrade === 'all') return true;
+      const rr = resultByRing.get(rid);
+      const lg = liveByRing.get(rid);
+      const grade = rr?.thir ?? lg?.thir ?? 0;
+      const isRl = Boolean(rr?.redline_triggered || lg?.redline_triggered);
+      if (filterGrade === '5') return grade === 5;
+      if (filterGrade === '4') return grade === 4;
+      if (filterGrade === '3') return grade === 3;
+      if (filterGrade === '1-2') return grade === 1 || grade === 2;
+      if (filterGrade === 'redline') return isRl;
+      return true;
     });
-  }, [ringList, ringResultMap, liveGrades, gradeFilter]);
+  }, [baseRings, resultByRing, liveByRing, filterGrade]);
 
-  const photoByRingBlock = useMemo(() => {
-    const map = new Map<string, VisionEvidence>();
-    photos.forEach((p) => {
-      if (p.status !== 'REJECTED') {
-        map.set(`${p.ring_id}:${p.block_id}`, p);
-      }
-    });
-    return map;
-  }, [photos]);
+  const cellW = filteredRings.length > 180 ? 6 : 11;
+  const cellH = 26;
+  const gapX = filteredRings.length > 180 ? 1 : 1.5;
+  const gapY = 4;
+  const padL = 44;
+  const padT = 26;
+  const svgW = Math.max(680, padL + filteredRings.length * (cellW + gapX) + 28);
+  const svgH = padT + SEGMENT_BLOCKS.length * (cellH + gapY) + 34;
 
-  const cellW = visibleRings.length > 160 ? 12 : visibleRings.length > 90 ? 18 : 22;
-  const cellH = 44;
-  const leftLabelW = 92;
-  const topHeaderH = 48;
-  const bottomFooterH = 34;
-  const svgW = Math.max(760, leftLabelW + visibleRings.length * cellW + 24);
-  const svgH = topHeaderH + SEGMENT_BLOCKS.length * cellH + bottomFooterH;
+  const sectionSummary = useMemo(() => {
+    if (countermeasureSections.length === 0) {
+      return '5.0.9 对策区段：等待诊断或回放生成';
+    }
+    return (
+      '5.0.9 对策区段：' +
+      countermeasureSections
+        .map((s) => `${s.start_ring}~${s.end_ring} 环（${s.grade} 级）`)
+        .join(' · ')
+    );
+  }, [countermeasureSections]);
 
   return (
-    <div
-      data-testid="unfold-canvas-2d"
-      className="w-full h-full overflow-auto px-4 pt-[132px] min-[1400px]:pt-[112px] pb-20"
-      style={{
-        background: 'radial-gradient(ellipse at 50% 45%, #EDF1F5 0%, #E4E9EF 100%)',
-      }}
+    <section
+      id="unfold-2d-layer"
+      data-testid="unfold-2d-view"
+      aria-label="二维国标盾构管片展布图"
+      className={`fixed inset-0 z-[6] flex items-center justify-center bg-[#090B0F]/92 pb-[92px] pl-[74px] pt-[76px] backdrop-blur-[18px] transition-[padding] duration-200 ${
+        inspectorCollapsed ? 'pr-[74px]' : 'pr-[390px]'
+      }`}
     >
-      <div className="bg-[#FAFBFD] border border-[rgba(20,27,36,0.09)] rounded-[8px] p-4 shadow-toolbar inline-block min-w-full">
-        <div className="flex items-center justify-between gap-4 mb-3">
-          <div>
-            <h3 className="text-[14px] font-semibold text-[#141B24]">
+      <div className="glass-surface flex max-h-full w-full max-w-[1060px] flex-col rounded-[12px] px-[22px] pb-[18px] pt-5">
+        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/[0.085] pb-3.5">
+          <div className="min-w-0">
+            <h2 className="m-0 text-[15px] font-semibold text-[#F1F4F8]">
               盾构管片环向展布图（T/CECS 788-2020 附录 C 图 C.0.13）
-            </h3>
-            <p className="text-[12px] text-[#6D7A89] tabular-nums">
-              展示 {visibleRings.length} / {ringList.length} 环 · 纵轴为 F / L1 / L2 / B1 / B2 / B3 六块管片，点击任意单元格同步定位右侧单环病历与溯源
+            </h2>
+            <p className="mt-1 text-[12px] text-[#98A4B5]">
+              第 {baseRings[0]}~{baseRings[baseRings.length - 1]} 环 · 6 块错缝管片（F / L1 / L2 / B1 / B2 / B3）· 点击任意管片联动单环四级溯源
             </p>
           </div>
-          {sections.length > 0 && (
-            <div className="flex items-center gap-2 flex-wrap">
-              {sections.map((sec) => {
-                const gc = GRADE_COLORS[sec.grade];
-                return (
-                  <button
-                    key={`${sec.start_ring}-${sec.end_ring}`}
-                    type="button"
-                    onClick={() => onSelectRing(sec.start_ring)}
-                    className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-[4px] text-[12px] font-medium tabular-nums border"
-                    style={{
-                      backgroundColor: gc?.soft ?? '#EAEFF3',
-                      color: gc?.main ?? '#141B24',
-                      borderColor: 'rgba(20,27,36,0.1)',
-                    }}
-                  >
-                    <span>
-                      {sec.start_ring}~{sec.end_ring} 环 · {sec.grade} 级
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          )}
+
+          <div className="flex shrink-0 items-center gap-3 text-[11.5px] text-[#98A4B5]">
+            <span
+              id="unfold-ring-counter"
+              className="mono rounded-[4px] bg-white/[0.07] px-2 py-0.5 text-[11px] text-[#F1F4F8]"
+            >
+              显示 {filteredRings.length} / {baseRings.length} 环
+            </span>
+            {[1, 2, 3, 4, 5].map((g) => (
+              <span key={g} className="inline-flex items-center gap-1 whitespace-nowrap">
+                <span
+                  className="inline-block h-2 w-2 rounded-[2px]"
+                  style={{ backgroundColor: GRADE_COLORS[g].main }}
+                />
+                <span>{g} 级</span>
+              </span>
+            ))}
+          </div>
         </div>
 
-        {visibleRings.length === 0 ? (
-          <div className="py-16 text-center text-[13px] text-[#6D7A89]">
-            当前筛选条件下无匹配管片环，请切换等级筛选或点击「重置筛选」恢复全部环段。
-          </div>
-        ) : (
-          <div className="overflow-x-auto">
-            <svg width={svgW} height={svgH} className="block select-none">
-              {/* Countermeasure section header bars */}
-              {sections.map((sec) => {
-                const startIdx = visibleRings.findIndex((r) => r >= sec.start_ring);
-                let endIdx = -1;
-                for (let i = visibleRings.length - 1; i >= 0; i--) {
-                  if (visibleRings[i] <= sec.end_ring) {
-                    endIdx = i;
-                    break;
+        <div className="scroller mt-3.5 min-h-0 flex-1 overflow-auto">
+          {filteredRings.length === 0 ? (
+            <div className="flex h-[220px] items-center justify-center text-[13px] text-[#98A4B5]">
+              当前筛选条件下无匹配管片环，点击底部「全部」恢复完整展布图。
+            </div>
+          ) : (
+            <svg
+              id="unfold-svg"
+              viewBox={`0 0 ${svgW} ${svgH}`}
+              style={{ width: `${svgW}px`, height: `${svgH}px` }}
+              role="img"
+              aria-label="盾构管片展布矩阵"
+            >
+              {SEGMENT_BLOCKS.map((seg, sIdx) => (
+                <text
+                  key={seg}
+                  x={10}
+                  y={padT + sIdx * (cellH + gapY) + 17}
+                  fill="#98A4B5"
+                  fontSize="11"
+                  fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+                  fontWeight={600}
+                >
+                  {seg}
+                </text>
+              ))}
+
+              {filteredRings.map((rid, idx) => {
+                const x = padL + idx * (cellW + gapX);
+                const isSel = rid === selectedRingId;
+                const rr = resultByRing.get(rid);
+                const lg = liveByRing.get(rid);
+                const ringGrade = rr?.thir ?? lg?.thir ?? 0;
+
+                const blockGrade = new Map<string, number>();
+                if (rr) {
+                  for (const d of rr.defects) {
+                    const prev = blockGrade.get(d.block_id) ?? 0;
+                    if (d.grade > prev) blockGrade.set(d.block_id, d.grade);
                   }
                 }
-                if (startIdx < 0 || endIdx < startIdx) return null;
-                const x = leftLabelW + startIdx * cellW;
-                const w = (endIdx - startIdx + 1) * cellW;
-                const gc = GRADE_COLORS[sec.grade]?.main ?? '#1D5A96';
-                return (
-                  <g key={`sec-${sec.start_ring}-${sec.end_ring}`}>
-                    <rect x={x} y={6} width={w} height={18} rx={3} fill={gc} opacity={0.9} />
-                    {w >= 72 && (
-                      <text
-                        x={x + w * 0.5}
-                        y={18.5}
-                        textAnchor="middle"
-                        fill="#FAFBFD"
-                        fontSize={11}
-                        fontWeight={600}
-                        className="font-mono-num"
-                      >
-                        {sec.start_ring}~{sec.end_ring} ({sec.grade}级)
-                      </text>
-                    )}
-                  </g>
-                );
-              })}
 
-              {/* Left segment block axis labels */}
-              {SEGMENT_BLOCKS.map((blk, rowIdx) => {
-                const y = topHeaderH + rowIdx * cellH;
-                return (
-                  <g key={blk}>
-                    <rect
-                      x={0}
-                      y={y}
-                      width={leftLabelW - 8}
-                      height={cellH - 2}
-                      rx={4}
-                      fill="#EAEFF3"
-                    />
-                    <text
-                      x={(leftLabelW - 8) * 0.5}
-                      y={y + cellH * 0.5 + 3}
-                      textAnchor="middle"
-                      fill="#141B24"
-                      fontSize={12}
-                      fontWeight={600}
-                    >
-                      {SEGMENT_BLOCK_NAMES[blk]}
-                    </text>
-                  </g>
-                );
-              })}
-
-              {/* Grid cells per ring x block */}
-              {visibleRings.map((rid, colIdx) => {
-                const x = leftLabelW + colIdx * cellW;
-                const ringRes = ringResultMap.get(rid);
-                const grade = ringRes?.thir ?? liveGrades.get(rid) ?? null;
-                const isSelected = selectedRingId === rid;
-                const isAnomaly = anomalyRings.has(rid);
-                const hasRedline = Boolean(ringRes?.redline_triggered || liveRedlineRings.has(rid));
                 const showTick =
-                  colIdx === 0 ||
-                  colIdx === visibleRings.length - 1 ||
-                  rid % (visibleRings.length > 150 ? 25 : 5) === 0;
+                  filteredRings.length <= 25 ||
+                  isSel ||
+                  idx % (filteredRings.length > 180 ? 25 : 5) === 0;
 
                 return (
-                  <g
-                    key={rid}
-                    data-ring-id={rid}
-                    className="cursor-pointer"
-                    onClick={() => onSelectRing(rid)}
-                  >
-                    {/* Ring number tick */}
+                  <g key={rid}>
                     {showTick && (
                       <text
-                        x={x + cellW * 0.5}
-                        y={topHeaderH - 8}
+                        x={x + cellW / 2}
+                        y={15}
                         textAnchor="middle"
-                        fill={isSelected ? '#1D5A96' : '#6D7A89'}
-                        fontSize={10}
-                        fontWeight={isSelected ? 700 : 500}
-                        className="font-mono-num"
+                        fill={isSel ? '#60A5FA' : '#627084'}
+                        fontSize="9.5"
+                        fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
                       >
                         {rid}
                       </text>
                     )}
 
-                    {SEGMENT_BLOCKS.map((blk, rowIdx) => {
-                      const y = topHeaderH + rowIdx * cellH;
-                      const blockDefects = ringRes?.defects.filter((d) => d.block_id === blk) ?? [];
-                      const maxBlockGrade =
-                        blockDefects.length > 0
-                          ? Math.max(...blockDefects.map((d) => d.grade))
-                          : grade;
-                      const fillColor =
-                        isAnomaly
-                          ? GRADE_COLORS[5].main
-                          : blockDefects.length > 0 && maxBlockGrade
-                            ? GRADE_COLORS[maxBlockGrade]?.main ?? UNEVALUATED_COLOR
-                            : grade
-                              ? GRADE_COLORS[grade]?.soft ?? UNEVALUATED_COLOR
-                              : '#EAEFF3';
-                      const photo = photoByRingBlock.get(`${rid}:${blk}`);
-
+                    {SEGMENT_BLOCKS.map((seg, sIdx) => {
+                      const y = padT + sIdx * (cellH + gapY);
+                      const bg = blockGrade.get(seg);
+                      const fill = bg
+                        ? GRADE_COLORS[bg]?.main ?? '#3E9B76'
+                        : ringGrade === 5
+                        ? 'rgba(229, 72, 77, 0.22)'
+                        : ringGrade === 4
+                        ? 'rgba(223, 107, 59, 0.20)'
+                        : ringGrade === 3
+                        ? 'rgba(212, 150, 58, 0.16)'
+                        : 'rgba(148, 163, 184, 0.12)';
                       return (
-                        <g key={`${rid}-${blk}`}>
-                          <rect
-                            x={x + 1}
-                            y={y + 1}
-                            width={cellW - 2}
-                            height={cellH - 4}
-                            rx={2}
-                            fill={fillColor}
-                            stroke={isSelected ? '#1D5A96' : 'rgba(20,27,36,0.09)'}
-                            strokeWidth={isSelected ? 1.5 : 0.75}
-                          />
-                          {blockDefects.length > 0 && cellW >= 16 && (
-                            <circle
-                              cx={x + cellW * 0.5}
-                              cy={y + cellH * 0.5 - 1}
-                              r={3}
-                              fill="#FAFBFD"
-                              opacity={0.92}
-                            />
-                          )}
-                          {photo && (
-                            <rect
-                              x={x + cellW - 7}
-                              y={y + 3}
-                              width={5}
-                              height={5}
-                              rx={1}
-                              fill={photo.needs_confirm ? '#B57614' : '#1D5A96'}
-                            />
-                          )}
-                        </g>
+                        <rect
+                          key={`${rid}-${seg}`}
+                          className="unfold-cell cursor-pointer transition-opacity hover:brightness-125"
+                          data-ring={rid}
+                          x={x}
+                          y={y}
+                          width={cellW}
+                          height={cellH}
+                          rx={2}
+                          fill={fill}
+                          stroke={isSel ? '#60A5FA' : 'rgba(255,255,255,0.06)'}
+                          strokeWidth={isSel ? 1.4 : 0.6}
+                          onClick={() => onSelectRing(rid, seg)}
+                        >
+                          <title>
+                            第 {rid} 环 {seg} 块 · THIR {ringGrade > 0 ? `${ringGrade} 级` : '未评定'}
+                          </title>
+                        </rect>
                       );
                     })}
-
-                    {/* Selected ring trim-line outline */}
-                    {isSelected && (
-                      <rect
-                        x={x}
-                        y={topHeaderH}
-                        width={cellW}
-                        height={SEGMENT_BLOCKS.length * cellH - 2}
-                        rx={3}
-                        fill="none"
-                        stroke="#1D5A96"
-                        strokeWidth={2}
-                        className="animate-trim-line"
-                      />
-                    )}
-
-                    {/* Anomaly dashed outline */}
-                    {isAnomaly && (
-                      <rect
-                        x={x - 1}
-                        y={topHeaderH - 1}
-                        width={cellW + 2}
-                        height={SEGMENT_BLOCKS.length * cellH}
-                        rx={3}
-                        fill="none"
-                        stroke="#B42C32"
-                        strokeWidth={2}
-                        strokeDasharray="4 3"
-                      />
-                    )}
-
-                    {/* 5.0.12 redline triangle bottom badge */}
-                    {hasRedline && (
-                      <polygon
-                        points={`${x + cellW * 0.5},${svgH - 22} ${x + cellW * 0.5 - 5},${svgH - 10} ${x + cellW * 0.5 + 5},${svgH - 10}`}
-                        fill="#C75126"
-                      />
-                    )}
                   </g>
                 );
               })}
+
+              <text
+                x={padL}
+                y={svgH - 10}
+                fill="#627084"
+                fontSize="10.5"
+                fontFamily="system-ui, sans-serif"
+              >
+                {sectionSummary}
+              </text>
             </svg>
-          </div>
-        )}
+          )}
+        </div>
       </div>
-    </div>
+    </section>
   );
 };

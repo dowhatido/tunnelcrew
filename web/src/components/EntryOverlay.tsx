@@ -1,188 +1,144 @@
 import React from 'react';
-import {
-  ArrowRight,
-  CheckCircle2,
-  Eye,
-  FileSearch,
-  Play,
-  ShieldCheck,
-} from 'lucide-react';
+import { ArrowRight, Play, ShieldCheck } from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
 
-interface EntryOverlayProps {
+export interface EntryOverlayProps {
   visible: boolean;
   rulesVersion: string;
+  outerDiameterMm: number;
+  ringCount: number;
   onEnterWorkbench: () => void;
-  onStartBenchmarkReplay: () => void;
+  onWatchReplay: () => void;
+  onOpenRules: () => void;
 }
 
 export const EntryOverlay: React.FC<EntryOverlayProps> = ({
   visible,
   rulesVersion,
+  outerDiameterMm,
+  ringCount,
   onEnterWorkbench,
-  onStartBenchmarkReplay,
+  onWatchReplay,
+  onOpenRules,
 }) => {
-  if (!visible) return null;
+  const innerDiameterMm = Math.max(4000, outerDiameterMm - 700);
+  const approxPts = (Math.min(ringCount || 81, 140) * Math.min(420, Math.max(140, Math.floor(34000 / Math.max(1, ringCount || 81)))) + 1680).toLocaleString('en-US');
 
   return (
-    <div
-      id="entry-view-overlay"
-      data-testid="entry-view-overlay"
-      className="fixed inset-0 z-30 flex pointer-events-none select-none"
-    >
-      {/* Left 45% Hero Column */}
-      <div
-        className="w-[45%] min-w-[520px] max-w-[680px] h-full flex flex-col justify-between px-9 py-7 min-[1400px]:px-12 min-[1400px]:py-10 pointer-events-auto border-r border-[rgba(20,27,36,0.09)]"
-        style={{
-          background:
-            'linear-gradient(90deg, #F4F6F8 0%, #F4F6F8 86%, rgba(244, 246, 248, 0.92) 100%)',
-        }}
-      >
-        {/* Top rule micro-badge */}
-        <div className="flex items-center gap-2.5">
-          <div className="w-7 h-7 rounded-[6px] bg-[#1D5A96] text-[#FAFBFD] inline-flex items-center justify-center shrink-0">
-            <ShieldCheck className="w-[16px] h-[16px]" strokeWidth={2} />
-          </div>
-          <span className="text-[12px] font-medium text-[#465260] tracking-normal">
-            城市轨道交通盾构隧道结构健康诊断系统 · T/CECS 788-2020
-          </span>
-        </div>
-
-        {/* Center Main Proposition */}
-        <div className="my-auto py-6">
-          <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#E8F0F8] text-[#1D5A96] text-[12px] font-medium mb-5">
-            <span>规则快照 {rulesVersion}</span>
-            <span>·</span>
-            <span>确定性多智能体工作台</span>
-          </div>
-
-          <h1 className="text-[30px] leading-[1.32] font-bold text-[#141B24] mb-6">
-            让每一环盾构隧道的健康评估，都有算式、国标条文与代码可查
-          </h1>
-
-          <p className="text-[14px] leading-[1.7] text-[#465260] mb-8">
-            将概率推理与确定性工程底座解耦：由专职智能体协同编写带条款锚点的评估脚本，经隔离沙箱与独立基准逐环对拍锁数，最终在三维错缝盾构模型中实现实时纠偏与四级溯源交付。
-          </p>
-
-          {/* 3 Compact Engineering Evidence Strips */}
-          <div className="space-y-3 mb-9">
-            <div className="flex items-start gap-3 p-3 rounded-[8px] bg-[#FAFBFD] border border-[rgba(20,27,36,0.09)]">
-              <div className="mt-0.5 text-[#2A7B5B] shrink-0">
-                <CheckCircle2 className="w-[18px] h-[18px]" strokeWidth={2} />
-              </div>
-              <div>
-                <div className="text-[13px] font-semibold text-[#141B24]">
-                  三大国标与学术模型确定性验算
-                </div>
-                <div className="text-[12px] text-[#465260] tabular-nums">
-                  内置 T/CECS 788-2020 官方 81 环、上海 582 环 TSI 与云-Copula 交叉仲裁，逐环对拍零误差
-                </div>
-              </div>
+    <AnimatePresence>
+      {visible && (
+        <motion.section
+          id="entry-overlay"
+          aria-label="TunnelCrew 工程入口封面"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0, scale: 0.985 }}
+          transition={{ duration: 0.24, ease: [0.23, 1, 0.32, 1] }}
+          className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between px-9 pb-11"
+        >
+          {/* 60px minimal hairline header */}
+          <header className="pointer-events-auto flex h-[60px] items-center justify-between border-b border-white/[0.06]">
+            <div className="inline-flex items-center gap-2.5 text-[14px] font-semibold tracking-[0.01em] text-[#F1F4F8]">
+              <span
+                className="inline-flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-[7px] border border-[#3B82F6]/45 text-[#93C5FD]"
+                style={{ background: 'linear-gradient(180deg, rgba(59,130,246,0.24), rgba(59,130,246,0.08))' }}
+                aria-hidden="true"
+              >
+                <ShieldCheck className="h-[15px] w-[15px]" strokeWidth={2} />
+              </span>
+              <span>TunnelCrew</span>
+              <span className="h-[13px] w-px bg-white/15" aria-hidden="true" />
+              <span className="text-[12.5px] font-normal text-[#98A4B5]">盾构隧道多智能体健康诊断工作台</span>
             </div>
-
-            <div className="flex items-start gap-3 p-3 rounded-[8px] bg-[#FAFBFD] border border-[rgba(20,27,36,0.09)]">
-              <div className="mt-0.5 text-[#B57614] shrink-0">
-                <Eye className="w-[18px] h-[18px]" strokeWidth={2} />
-              </div>
-              <div>
-                <div className="text-[13px] font-semibold text-[#141B24]">
-                  视觉测量与人工复核双门禁
-                </div>
-                <div className="text-[12px] text-[#465260]">
-                  低置信度、缺少物理比例尺或命中第 5.0.12 条安全红线时强制挂起，严禁编造毫米数值
-                </div>
-              </div>
-            </div>
-
-            <div className="flex items-start gap-3 p-3 rounded-[8px] bg-[#FAFBFD] border border-[rgba(20,27,36,0.09)]">
-              <div className="mt-0.5 text-[#1D5A96] shrink-0">
-                <FileSearch className="w-[18px] h-[18px]" strokeWidth={2} />
-              </div>
-              <div>
-                <div className="text-[13px] font-semibold text-[#141B24]">
-                  三维管片到代码行的四级溯源
-                </div>
-                <div className="text-[12px] text-[#465260]">
-                  点击任意环号或报告数字，直接穿透查看算式拆解、国标页码、脚本行号与轮次差异
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* Dual Real Action Buttons */}
-          <div className="flex items-center gap-3">
-            <button
-              id="btn-enter-workbench"
-              type="button"
-              onClick={onEnterWorkbench}
-              className="btn-accent inline-flex items-center justify-center gap-2 h-11 px-5 rounded-[6px] text-[14px] font-semibold"
-            >
-              <span>进入三维诊断工作台</span>
-              <ArrowRight className="w-[16px] h-[16px]" strokeWidth={2} />
-            </button>
 
             <button
-              id="btn-entry-replay-81"
+              id="btn-entry-rules"
               type="button"
-              onClick={onStartBenchmarkReplay}
-              className="btn-surface inline-flex items-center justify-center gap-2 h-11 px-5 rounded-[6px] text-[14px] font-medium text-[#141B24]"
+              onClick={onOpenRules}
+              className="press-btn mono inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-full border border-white/[0.085] bg-[#0E1219]/65 px-3 py-1.5 text-[11.5px] text-[#98A4B5] hover:border-white/20 hover:text-[#F1F4F8]"
             >
-              <Play className="w-[16px] h-[16px] text-[#1D5A96]" strokeWidth={2} />
-              <span>观看 81 环官方基准回放</span>
+              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#3E9B76]" aria-hidden="true" />
+              <span>T/CECS 788-2020 · 规则快照 {rulesVersion}</span>
             </button>
-          </div>
-        </div>
+          </header>
 
-        {/* Bottom engineering footer telemetry */}
-        <div className="flex items-center justify-between text-[12px] text-[#6D7A89] pt-4 border-t border-[rgba(20,27,36,0.09)] tabular-nums">
-          <span>TunnelCrew · 精密盾构结构诊断仪器台</span>
-          <span>81 环基准 · 582 环实测 · 5 类故障自愈</span>
-        </div>
-      </div>
+          {/* Bottom Editorial Block (ZERO white feature cards!) + Right Geometry Readout */}
+          <div className="flex items-end justify-between gap-8">
+            <div
+              className="pointer-events-auto max-w-[540px] pb-1 pr-6 pt-5"
+              style={{
+                background:
+                  'radial-gradient(ellipse 110% 110% at 15% 85%, rgba(9,11,15,0.84) 0%, rgba(9,11,15,0.46) 62%, transparent 100%)',
+              }}
+            >
+              <div className="mono mb-3 inline-flex items-center gap-2 text-[11.5px] tracking-[0.06em] text-[#93C5FD]">
+                <span className="h-px w-[22px] bg-[#3B82F6]" aria-hidden="true" />
+                <span>MMS 激光点云 · OpenCV 病害定位 · 确定性验算</span>
+              </div>
 
-      {/* Right 55% Transparent Window over Live 3D Tunnel with Restrained Engineering Callouts */}
-      <div className="flex-1 h-full relative pointer-events-none">
-        {/* Top-right subtle instrument scale readout */}
-        <div className="absolute top-8 right-8 floating-toolbar rounded-[8px] px-4 py-2.5">
-          <div className="text-[11px] font-medium text-[#6D7A89] mb-0.5">
-            实时三维半剖错缝管片模型
-          </div>
-          <div className="text-[13px] font-semibold text-[#141B24] font-mono-num">
-            OD 6200 mm · ID 5500 mm · 6 块错缝拼装
-          </div>
-        </div>
+              <h1 className="m-0 text-[clamp(30px,3vw,42px)] font-semibold leading-[1.18] tracking-[-0.015em] text-[#F1F4F8]">
+                每一环盾构健康评估，
+                <br />
+                皆有算式、条文与代码可查
+              </h1>
 
-        {/* Ring 112 readout callout */}
-        <div className="absolute top-[28%] left-[12%] floating-toolbar rounded-[8px] px-3.5 py-2.5 max-w-[240px]">
-          <div className="flex items-center gap-2 mb-1">
-            <span className="inline-block w-2 h-2 rounded-full bg-[#B42C32]" />
-            <span className="text-[12px] font-semibold text-[#141B24] font-mono-num">
-              第 112 环 · 5 级（危）
-            </span>
-          </div>
-          <div className="text-[12px] text-[#465260] font-mono-num">
-            THIR = 4 + 0.5 = 4.5 → 5 级
-          </div>
-          <div className="text-[11px] text-[#6D7A89] mt-0.5">
-            式 5.0.4 数学四舍五入 · 110~160 环大修区段
-          </div>
-        </div>
+              <p className="mb-6 mt-3.5 max-w-[470px] text-[14px] leading-[1.65] text-[#98A4B5]">
+                多智能体协同编写带国标条款锚点的评估脚本，经隔离沙箱与独立基准逐环对拍锁数，在三维点云与实模剖切隧道中实时标框、纠偏自愈并四级溯源。
+              </p>
 
-        {/* Ring 152 redline callout */}
-        <div className="absolute bottom-[20%] right-[10%] floating-toolbar rounded-[8px] px-3.5 py-2.5 max-w-[250px]">
-          <div className="flex items-center gap-2 mb-1">
-            <span className="inline-block w-2 h-2 rounded-full bg-[#C75126]" />
-            <span className="text-[12px] font-semibold text-[#141B24] font-mono-num">
-              第 152 环 · 5.0.12 安全红线
-            </span>
+              <div className="flex flex-wrap items-center gap-3">
+                <button
+                  id="btn-enter-workbench"
+                  type="button"
+                  onClick={onEnterWorkbench}
+                  className="press-btn inline-flex h-10 items-center justify-center gap-2 whitespace-nowrap rounded-[9px] border border-[#93C5FD]/35 bg-[#3B82F6] px-[18px] text-[13.5px] font-medium text-[#F8FAFC] shadow-[inset_0_1px_0_rgba(255,255,255,0.18),0_8px_20px_rgba(37,99,235,0.28)] hover:bg-[#2563EB]"
+                >
+                  <span>进入三维诊断工作台</span>
+                  <ArrowRight className="h-4 w-4" strokeWidth={2} />
+                </button>
+
+                <button
+                  id="btn-watch-replay"
+                  type="button"
+                  onClick={onWatchReplay}
+                  className="press-btn inline-flex h-10 items-center justify-center gap-2 whitespace-nowrap rounded-[9px] border border-white/[0.11] bg-white/[0.045] px-[18px] text-[13.5px] font-medium text-[#F1F4F8] hover:border-white/20 hover:bg-white/[0.09]"
+                >
+                  <Play className="h-[15px] w-[15px]" strokeWidth={2} />
+                  <span>观看 81 环自愈回放</span>
+                </button>
+              </div>
+
+              <div className="mt-5 flex items-center gap-5 border-t border-white/[0.08] pt-4 text-[12px] text-[#627084]">
+                <span>
+                  <strong className="font-medium text-[#98A4B5]">81 环</strong> 国标官方基准
+                </span>
+                <span>
+                  <strong className="font-medium text-[#98A4B5]">582 环</strong> 上海地铁实测
+                </span>
+                <span>
+                  <strong className="font-medium text-[#98A4B5]">三模型</strong> 逐环零偏差验算
+                </span>
+              </div>
+            </div>
+
+            <aside
+              aria-label="三维隧道几何参数"
+              className="mono pointer-events-auto rounded-[8px] border border-white/[0.06] bg-[#090B0F]/55 px-3.5 py-2.5 text-right text-[11px] leading-[1.7] text-[#627084]"
+            >
+              <div>
+                OD <span className="text-[#98A4B5]">{outerDiameterMm} mm</span> / ID{' '}
+                <span className="text-[#98A4B5]">{innerDiameterMm} mm</span>
+              </div>
+              <div>
+                拼装 <span className="text-[#98A4B5]">6 块错缝管片 · 环宽 1200 mm</span>
+              </div>
+              <div>
+                点云 <span className="text-[#98A4B5]">{approxPts} pts · 实时 OpenCV 标框</span>
+              </div>
+            </aside>
           </div>
-          <div className="text-[12px] text-[#465260]">
-            顶部剥落露筋触发强制 4 级以上管控
-          </div>
-          <div className="text-[11px] text-[#6D7A89] mt-0.5">
-            视觉复核门禁联动三维红线标记
-          </div>
-        </div>
-      </div>
-    </div>
+        </motion.section>
+      )}
+    </AnimatePresence>
   );
 };

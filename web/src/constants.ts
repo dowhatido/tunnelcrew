@@ -1,14 +1,14 @@
-export const GRADE_COLORS: Record<number, { main: string; soft: string; label: string; short: string }> = {
-  1: { main: '#2A7B5B', soft: '#E8F4EE', label: '1 级（优）', short: '1 级' },
-  2: { main: '#2B7A8C', soft: '#E7F3F6', label: '2 级（良）', short: '2 级' },
-  3: { main: '#B57614', soft: '#FBF3E2', label: '3 级（中）', short: '3 级' },
-  4: { main: '#C75126', soft: '#FCECE5', label: '4 级（差）', short: '4 级' },
-  5: { main: '#B42C32', soft: '#FBE9EA', label: '5 级（危）', short: '5 级' },
+export const GRADE_COLORS: Record<number, { main: string; soft: string; border: string; label: string; short: string }> = {
+  1: { main: '#3E9B76', soft: 'rgba(62, 155, 118, 0.14)', border: 'rgba(62, 155, 118, 0.42)', label: '1 级（优）', short: '1 级' },
+  2: { main: '#3D8FA6', soft: 'rgba(61, 143, 166, 0.14)', border: 'rgba(61, 143, 166, 0.42)', label: '2 级（良）', short: '2 级' },
+  3: { main: '#D4963A', soft: 'rgba(212, 150, 58, 0.14)', border: 'rgba(212, 150, 58, 0.44)', label: '3 级（中）', short: '3 级' },
+  4: { main: '#DF6B3B', soft: 'rgba(223, 107, 59, 0.14)', border: 'rgba(223, 107, 59, 0.44)', label: '4 级（差）', short: '4 级' },
+  5: { main: '#E5484D', soft: 'rgba(229, 72, 77, 0.15)', border: 'rgba(229, 72, 77, 0.46)', label: '5 级（危）', short: '5 级' },
 };
 
-export const UNEVALUATED_COLOR = '#C9D0D7';
-export const ACCENT_COLOR = '#1D5A96';
-export const ACCENT_SOFT = '#E8F0F8';
+export const UNEVALUATED_COLOR = '#4E5D70';
+export const ACCENT_COLOR = '#3B82F6';
+export const ACCENT_SOFT = 'rgba(59, 130, 246, 0.14)';
 
 export const SEGMENT_BLOCKS = ['F', 'L1', 'L2', 'B1', 'B2', 'B3'] as const;
 export type SegmentBlock = (typeof SEGMENT_BLOCKS)[number];

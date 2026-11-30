@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertCircle, X } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { MotionConfig } from 'motion/react';
 import {
   analyzeDemoPhoto,
   analyzeUploadedPhoto,
@@ -27,28 +27,26 @@ import {
   CodeDiffModal,
   CompareRunsModal,
   ProviderConfigModal,
-  RulesViewerModal,
+  RulesModal,
 } from './components/Modals';
-import { MineralNoiseOverlay } from './components/MineralNoiseOverlay';
 import { RightDrawer } from './components/RightDrawer';
 import { TopControlBar } from './components/TopControlBar';
-import type { CameraFocusCommand } from './components/TunnelCanvas3D';
 import type {
-  ArtifactMeta,
   CompareRunsResponse,
   CountermeasureSection,
   DatasetSummary,
   DemoPhotoItem,
   DiffResponse,
+  DrawerSection,
   EvalResultBundle,
   GradeFilter,
   LiveRingGrade,
   LlmCallAudit,
   ProvidersResponse,
+  RedlineHit,
   ReplaySpeed,
   ReportAnchor,
   RightTab,
-  RingEvalResult,
   RulesResponse,
   RunSummary,
   SseEventEnvelope,
@@ -57,624 +55,414 @@ import type {
   VisionEvidence,
 } from './types';
 
-const DEFAULT_RINGS_81 = Array.from({ length: 81 }, (_, i) => 100 + i);
+export function App() {
+  // Layout & View State
+  const [isEntryView, setIsEntryView] = useState<boolean>(true);
+  const [viewMode, setViewMode] = useState<ViewMode>('hybrid');
+  const [showCvBoxes, setShowCvBoxes] = useState<boolean>(true);
+  const [webglFailed, setWebglFailed] = useState<boolean>(false);
+  const [rightTab, setRightTab] = useState<RightTab>('timeline');
+  const [inspectorCollapsed, setInspectorCollapsed] = useState<boolean>(false);
+  const [drawerOpen, setDrawerOpen] = useState<boolean>(false);
+  const [drawerSection, setDrawerSection] = useState<DrawerSection>('datasets');
+  const [filterGrade, setFilterGrade] = useState<GradeFilter>('all');
+  const [selectedRingId, setSelectedRingId] = useState<number | null>(112);
+  const [selectedPhotoId, setSelectedPhotoId] = useState<string | null>(null);
+  const [activeTraceKey, setActiveTraceKey] = useState<string | null>(null);
+  const [resetCameraNonce, setResetCameraNonce] = useState<number>(0);
+  const [focusRingNonce, setFocusRingNonce] = useState<number>(0);
 
-const TERMINAL_STATES = new Set(['DELIVERED', 'FAILED', 'CANCELLED']);
-
-export const App: React.FC = () => {
-  // Entry cover vs workbench (shared TunnelCanvas3D never unmounts!)
-  const [isEntryView, setIsEntryView] = useState(true);
-
-  // Core loaded backend metadata
+  // Domain Data State
   const [rules, setRules] = useState<RulesResponse | null>(null);
   const [datasets, setDatasets] = useState<DatasetSummary[]>([]);
   const [selectedDatasetId, setSelectedDatasetId] = useState<string>('case1_cecs81');
   const [demoPhotos, setDemoPhotos] = useState<DemoPhotoItem[]>([]);
-  const [analyzedPhotos, setAnalyzedPhotos] = useState<VisionEvidence[]>([]);
+  const [visionItems, setVisionItems] = useState<VisionEvidence[]>([]);
   const [runs, setRuns] = useState<RunSummary[]>([]);
-  const [providers, setProviders] = useState<ProvidersResponse | null>(null);
-
-  // Active run & SSE live state
   const [activeRunId, setActiveRunId] = useState<string | null>(null);
-  const [runStatus, setRunStatus] = useState<string>('IDLE');
-  const [isReplaying, setIsReplaying] = useState(false);
-  const [replaySpeed, setReplaySpeed] = useState<ReplaySpeed>('2');
-  const [faultMode, setFaultMode] = useState<string>('none');
-  const [events, setEvents] = useState<SseEventEnvelope[]>([]);
-  const [rounds, setRounds] = useState<number>(0);
-  const [elapsedS, setElapsedS] = useState<number | null>(null);
-  const [verifyPassed, setVerifyPassed] = useState<boolean | null>(null);
-
-  // 3D/2D live spatial state driven by SSE & results
-  const [liveGrades, setLiveGrades] = useState<Map<number, number>>(new Map());
-  const [liveRedlineRings, setLiveRedlineRings] = useState<Set<number>>(new Set());
-  const [anomalyRings, setAnomalyRings] = useState<Set<number>>(new Set());
-  const [scanningRingIndex, setScanningRingIndex] = useState<number | null>(null);
-  const [liveSections, setLiveSections] = useState<CountermeasureSection[]>([]);
-
-  // Delivered artifacts, report & 4-level trace
+  const [currentRun, setCurrentRun] = useState<RunSummary | null>(null);
   const [result, setResult] = useState<EvalResultBundle | null>(null);
-  const [reportMd, setReportMd] = useState<string>('');
+  const [reportMd, setReportMd] = useState<string | null>(null);
   const [reportAnchors, setReportAnchors] = useState<ReportAnchor[]>([]);
   const [traceData, setTraceData] = useState<TraceResponse | null>(null);
-  const [selectedTraceId, setSelectedTraceId] = useState<string | null>(null);
   const [diffData, setDiffData] = useState<DiffResponse | null>(null);
-  const [artifacts, setArtifacts] = useState<ArtifactMeta[]>([]);
   const [llmCalls, setLlmCalls] = useState<LlmCallAudit[]>([]);
+  const [providersData, setProvidersData] = useState<ProvidersResponse | null>(null);
 
-  // Layout & UI state
-  const [leftCollapsed, setLeftCollapsed] = useState(false);
-  const [rightExpanded, setRightExpanded] = useState(false);
-  const [activeRightTab, setActiveRightTab] = useState<RightTab>('timeline');
-  const [viewMode, setViewMode] = useState<ViewMode>('cutaway3d');
-  const [webglFailed, setWebglFailed] = useState(false);
-  const [gradeFilter, setGradeFilter] = useState<GradeFilter>('all');
-  const [selectedRingId, setSelectedRingId] = useState<number | null>(112);
-  const [focusCommand, setFocusCommand] = useState<CameraFocusCommand | null>(null);
-  const [resetCameraNonce, setResetCameraNonce] = useState<number>(0);
-
-  // Async flags & modals
-  const [uploadingDataset, setUploadingDataset] = useState(false);
-  const [analyzingPhotoId, setAnalyzingPhotoId] = useState<string | null>(null);
-  const [submittingVision, setSubmittingVision] = useState(false);
+  // Live Streaming & Interactive Status
+  const [events, setEvents] = useState<SseEventEnvelope[]>([]);
+  const [liveRingGrades, setLiveRingGrades] = useState<LiveRingGrade[]>([]);
+  const [anomalyRings, setAnomalyRings] = useState<number[]>([]);
+  const [liveRedlines, setLiveRedlines] = useState<RedlineHit[]>([]);
+  const [liveSections, setLiveSections] = useState<CountermeasureSection[]>([]);
+  const [runStatus, setRunStatus] = useState<string>('IDLE');
+  const [faultMode, setFaultMode] = useState<string>('none');
+  const [isReplaying, setIsReplaying] = useState<boolean>(false);
+  const [replaySpeed, setReplaySpeed] = useState<ReplaySpeed>('2');
   const [compareIds, setCompareIds] = useState<string[]>([]);
-  const [compareData, setCompareData] = useState<CompareRunsResponse | null>(null);
-  const [compareLoading, setCompareLoading] = useState(false);
+  const [compareResult, setCompareResult] = useState<CompareRunsResponse | null>(null);
 
-  const [showProvidersModal, setShowProvidersModal] = useState(false);
-  const [showDiffModal, setShowDiffModal] = useState(false);
-  const [showCompareModal, setShowCompareModal] = useState(false);
-  const [showRulesModal, setShowRulesModal] = useState(false);
-  const [noticeBanner, setNoticeBanner] = useState<string | null>(null);
+  // Busy & Toast
+  const [uploadingDataset, setUploadingDataset] = useState<boolean>(false);
+  const [analyzingPhoto, setAnalyzingPhoto] = useState<boolean>(false);
+  const [submittingVision, setSubmittingVision] = useState<boolean>(false);
+  const [bannerError, setBannerError] = useState<string | null>(null);
+
+  // Modals
+  const [providersModalOpen, setProvidersModalOpen] = useState<boolean>(false);
+  const [diffModalOpen, setDiffModalOpen] = useState<boolean>(false);
+  const [compareModalOpen, setCompareModalOpen] = useState<boolean>(false);
+  const [rulesModalOpen, setRulesModalOpen] = useState<boolean>(false);
 
   const streamCleanupRef = useRef<(() => void) | null>(null);
 
-  const isRunning =
-    !isReplaying &&
-    runStatus !== 'IDLE' &&
-    !TERMINAL_STATES.has(runStatus);
-
-  const selectedDataset = useMemo(
+  const activeDataset = useMemo(
     () => datasets.find((d) => d.dataset_id === selectedDatasetId) ?? datasets[0] ?? null,
     [datasets, selectedDatasetId]
   );
 
-  const rings = useMemo(() => {
-    if (result?.ring_results && result.ring_results.length > 0) {
-      return result.ring_results.map((r) => r.ring_id);
-    }
-    if (selectedDataset?.all_rings && selectedDataset.all_rings.length > 0) {
-      return selectedDataset.all_rings;
-    }
-    return DEFAULT_RINGS_81;
-  }, [result, selectedDataset]);
+  const allRings = useMemo(() => {
+    if (result?.ring_results?.length) return result.ring_results.map((r) => r.ring_id);
+    if (activeDataset?.all_rings?.length) return activeDataset.all_rings;
+    return Array.from({ length: 81 }, (_, i) => 100 + i);
+  }, [result, activeDataset]);
 
-  const ringResultMap = useMemo(() => {
-    const map = new Map<number, RingEvalResult>();
-    if (result?.ring_results) {
-      for (const r of result.ring_results) {
-        map.set(r.ring_id, r);
-      }
-    }
-    return map;
-  }, [result]);
+  const effectiveRedlines = result?.redline_hits ?? liveRedlines;
+  const effectiveSections = result?.countermeasure_sections ?? liveSections;
 
-  const sections = useMemo(() => {
-    if (result?.countermeasure_sections && result.countermeasure_sections.length > 0) {
-      return result.countermeasure_sections;
-    }
-    return liveSections;
-  }, [result, liveSections]);
+  const isRunning = [
+    'QUEUED',
+    'VALIDATING_INPUT',
+    'PLANNING',
+    'GENERATING',
+    'STATIC_CHECKING',
+    'EXECUTING',
+    'VERIFYING',
+    'ROUTING',
+    'SYNTHESIZING',
+  ].includes(runStatus);
 
-  // Initial bootstrap data fetch
-  const refreshRunsList = useCallback(async () => {
-    try {
-      const { runs: list } = await fetchRuns();
-      setRuns(list);
-      return list;
-    } catch {
-      return [];
-    }
-  }, []);
-
-  useEffect(() => {
-    let active = true;
-    (async () => {
-      try {
-        const [rulesRes, dsList, photoList, runsRes, provRes] = await Promise.allSettled([
-          fetchRules(),
-          fetchDatasets(),
-          fetchDemoPhotos(),
-          fetchRuns(),
-          fetchProviders(),
-        ]);
-        if (!active) return;
-        if (rulesRes.status === 'fulfilled') setRules(rulesRes.value);
-        if (dsList.status === 'fulfilled' && dsList.value.length > 0) {
-          setDatasets(dsList.value);
-          setSelectedDatasetId((prev) =>
-            dsList.value.some((d) => d.dataset_id === prev) ? prev : dsList.value[0].dataset_id
-          );
-        }
-        if (photoList.status === 'fulfilled') setDemoPhotos(photoList.value);
-        if (runsRes.status === 'fulfilled') setRuns(runsRes.value.runs);
-        if (provRes.status === 'fulfilled') setProviders(provRes.value);
-      } catch {
-        // graceful bootstrap
-      }
-    })();
-    return () => {
-      active = false;
-      streamCleanupRef.current?.();
-    };
-  }, []);
-
-  const stopStream = useCallback(() => {
+  const closeActiveStream = useCallback(() => {
     if (streamCleanupRef.current) {
       streamCleanupRef.current();
       streamCleanupRef.current = null;
     }
   }, []);
 
-  const triggerFocusRing = useCallback((ringId: number, endRingId?: number) => {
-    setSelectedRingId(ringId);
-    setFocusCommand({ ringId, endRingId, nonce: Date.now() + Math.random() });
+  const refreshRunsList = useCallback(async () => {
+    try {
+      const res = await fetchRuns();
+      setRuns(res.runs);
+      setCompareIds((prev) => {
+        if (prev.length === 2) return prev;
+        return res.runs.slice(0, 2).map((r) => r.run_id);
+      });
+      return res.runs;
+    } catch {
+      return [];
+    }
   }, []);
 
-  // Load complete archived/delivered run details, trace & diff
-  const hydrateRunComplete = useCallback(
-    async (runId: string, jumpToReport = false) => {
+  const loadFullRunArtifacts = useCallback(async (runId: string) => {
+    try {
+      const [detail, trace, diff] = await Promise.all([
+        fetchRunDetail(runId),
+        fetchRunTrace(runId).catch(() => null),
+        fetchRunDiff(runId).catch(() => null),
+      ]);
+      setCurrentRun(detail.run);
+      setActiveRunId(detail.run.run_id);
+      setRunStatus(detail.run.status);
+      setResult(detail.result ?? null);
+      setReportMd(detail.report_md ?? null);
+      setReportAnchors(detail.report_anchors ?? []);
+      setLlmCalls(detail.llm_calls ?? []);
+      if (detail.events?.length) setEvents(detail.events);
+      if (detail.vision_items?.length) {
+        setVisionItems(detail.vision_items);
+      }
+      setTraceData(trace);
+      setDiffData(diff);
+      setAnomalyRings([]);
+      setLiveRingGrades([]);
+      if (detail.run.dataset_id) {
+        setSelectedDatasetId(detail.run.dataset_id);
+      }
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : '读取运行归档失败');
+    }
+  }, []);
+
+  // Bootstrap initial state
+  useEffect(() => {
+    let alive = true;
+    (async () => {
       try {
-        const [detailRes, traceRes, diffRes] = await Promise.allSettled([
-          fetchRunDetail(runId),
-          fetchRunTrace(runId),
-          fetchRunDiff(runId),
+        const [rRules, rDatasets, rPhotos, rRuns, rProviders] = await Promise.all([
+          fetchRules().catch(() => null),
+          fetchDatasets().catch(() => []),
+          fetchDemoPhotos().catch(() => []),
+          fetchRuns().catch(() => ({ runs: [], active_run_id: null })),
+          fetchProviders().catch(() => null),
         ]);
-
-        if (detailRes.status === 'fulfilled') {
-          const d = detailRes.value;
-          setActiveRunId(d.run.run_id);
-          setRunStatus(d.run.status);
-          setRounds(d.run.rounds || 1);
-          setElapsedS(d.run.duration_s ?? null);
-          if (d.run.dataset_id) {
-            setSelectedDatasetId(d.run.dataset_id);
-          }
-          if (d.result) {
-            setResult(d.result);
-            setLiveSections(d.result.countermeasure_sections || []);
-            const nextGrades = new Map<number, number>();
-            const nextRedlines = new Set<number>();
-            for (const r of d.result.ring_results || []) {
-              nextGrades.set(r.ring_id, r.thir);
-              if (r.redline_triggered) nextRedlines.add(r.ring_id);
-            }
-            setLiveGrades(nextGrades);
-            setLiveRedlineRings(nextRedlines);
-            setAnomalyRings(new Set());
-          }
-          if (d.report_md) setReportMd(d.report_md);
-          if (d.report_anchors) setReportAnchors(d.report_anchors);
-          if (d.artifacts) setArtifacts(d.artifacts);
-          if (d.llm_calls) setLlmCalls(d.llm_calls);
-          if (d.vision_items && d.vision_items.length > 0) {
-            setAnalyzedPhotos(d.vision_items);
-          }
-          if (d.events && d.events.length > 0) {
-            setEvents(d.events);
-          }
-          const passed =
-            d.run.status === 'DELIVERED'
-              ? true
-              : d.run.status === 'FAILED'
-                ? false
-                : d.run.summary?.verify_passed ?? null;
-          setVerifyPassed(passed);
-        }
-
-        if (traceRes.status === 'fulfilled') {
-          setTraceData(traceRes.value);
-          setSelectedTraceId((prev) => prev || 'metric:interval_level');
-        }
-        if (diffRes.status === 'fulfilled') {
-          setDiffData(diffRes.value);
-        }
-        if (jumpToReport) {
-          setActiveRightTab('report');
-        }
+        if (!alive) return;
+        if (rRules) setRules(rRules);
+        setDatasets(rDatasets);
+        if (rDatasets.length > 0) setSelectedDatasetId(rDatasets[0].dataset_id);
+        setDemoPhotos(rPhotos);
+        setRuns(rRuns.runs);
+        setCompareIds(rRuns.runs.slice(0, 2).map((r) => r.run_id));
+        if (rProviders) setProvidersData(rProviders);
       } catch (err) {
-        setNoticeBanner(err instanceof Error ? err.message : '加载运行详情失败');
+        if (alive) setBannerError(err instanceof Error ? err.message : '初始化数据加载失败');
       }
-    },
-    []
-  );
+    })();
+    return () => {
+      alive = false;
+      closeActiveStream();
+    };
+  }, [closeActiveStream]);
 
-  // Process each incoming 8-field SSE event -> drive 4-act 3D coloring & state machine
-  const handleSseEvent = useCallback(
-    (ev: SseEventEnvelope) => {
-      setEvents((prev) => {
-        if (prev.some((p) => p.seq === ev.seq && p.type === ev.type)) return prev;
-        return [...prev, ev];
-      });
-      if (ev.state) {
-        setRunStatus(ev.state);
-      }
-      if (typeof ev.round === 'number' && ev.round > 0) {
-        setRounds(ev.round);
-      }
-      if (typeof ev.t === 'number') {
-        setElapsedS(ev.t);
-      }
+  const handleStreamEvent = useCallback((ev: SseEventEnvelope) => {
+    setEvents((prev) => {
+      if (prev.some((x) => x.seq === ev.seq && x.type === ev.type)) return prev;
+      return [...prev, ev];
+    });
+    if (ev.state) setRunStatus(ev.state);
 
-      const payload = ev.payload || {};
+    const payload = ev.payload ?? {};
+    if (Array.isArray(payload.ring_grades)) {
+      setLiveRingGrades(payload.ring_grades as LiveRingGrade[]);
+    }
+    if (Array.isArray(payload.anomaly_rings)) {
+      setAnomalyRings(payload.anomaly_rings as number[]);
+    } else if (ev.type === 'deliver.done') {
+      setAnomalyRings([]);
+    }
+    if (Array.isArray(payload.redline_hits)) {
+      setLiveRedlines(payload.redline_hits as RedlineHit[]);
+    }
+    if (Array.isArray(payload.countermeasure_sections)) {
+      setLiveSections(payload.countermeasure_sections as CountermeasureSection[]);
+    }
+    if (ev.type === 'vision.pending') {
+      setRightTab('vision');
+      setInspectorCollapsed(false);
+    }
+  }, []);
 
-      // Act 1: Scanning sweep during planning / generating
-      if (ev.type === 'plan.created') {
-        setScanningRingIndex(Math.floor(rings.length * 0.25));
-      } else if (ev.type === 'code.generated') {
-        setScanningRingIndex(Math.floor(rings.length * 0.55));
-      } else if (ev.type === 'static.checked') {
-        setScanningRingIndex(Math.floor(rings.length * 0.78));
-      }
-
-      // Act 2: Vision HITL pending
-      if (ev.type === 'vision.pending') {
-        setScanningRingIndex(null);
-        const pendingItems = payload.vision_items as VisionEvidence[] | undefined;
-        if (Array.isArray(pendingItems) && pendingItems.length > 0) {
-          setAnalyzedPhotos(pendingItems);
-          const first = pendingItems.find((p) => p.needs_confirm || p.status === 'PENDING_CONFIRM');
-          if (first) {
-            triggerFocusRing(first.ring_id);
-          }
-        } else if (typeof payload.ring_id === 'number') {
-          triggerFocusRing(payload.ring_id);
-        }
-        setActiveRightTab('vision');
-      }
-
-      // Act 2/3/4: Live ring grades, anomaly rings, countermeasure sections, redlines
-      if (Array.isArray(payload.ring_grades)) {
-        const rgList = payload.ring_grades as LiveRingGrade[];
-        const nextGrades = new Map<number, number>();
-        const nextRedlines = new Set<number>();
-        rgList.forEach((item) => {
-          nextGrades.set(item.ring_id, item.thir);
-          if (item.redline_triggered) nextRedlines.add(item.ring_id);
-        });
-        setLiveGrades(nextGrades);
-        setLiveRedlineRings((prev) => {
-          const merged = new Set(prev);
-          nextRedlines.forEach((r) => merged.add(r));
-          return merged;
-        });
-        setScanningRingIndex(null);
-      }
-
-      if (Array.isArray(payload.anomaly_rings)) {
-        const anomalies = (payload.anomaly_rings as number[]).filter((n) => typeof n === 'number');
-        setAnomalyRings(new Set(anomalies));
-        if (anomalies.length > 0) {
-          triggerFocusRing(anomalies[0]);
-        }
-      }
-
-      if (Array.isArray(payload.countermeasure_sections)) {
-        setLiveSections(payload.countermeasure_sections as CountermeasureSection[]);
-      }
-
-      if (Array.isArray(payload.redline_hits)) {
-        const hits = payload.redline_hits as Array<{ ring_id?: number }>;
-        setLiveRedlineRings((prev) => {
-          const merged = new Set(prev);
-          hits.forEach((h) => {
-            if (typeof h.ring_id === 'number') merged.add(h.ring_id);
-          });
-          return merged;
-        });
-      }
-
-      if (ev.type === 'verify.result') {
-        const bad = Number(payload.mismatch_count ?? 0);
-        const passed = payload.passed === true || bad === 0;
-        setVerifyPassed(passed);
-        if (passed) {
-          setAnomalyRings(new Set());
-        }
-      }
-
-      if (ev.type === 'deliver.done') {
-        setScanningRingIndex(null);
-        setAnomalyRings(new Set());
-        setVerifyPassed(true);
-      }
-
-      if (ev.type === 'run.failed') {
-        setScanningRingIndex(null);
-        setVerifyPassed(false);
-      }
-    },
-    [rings.length, triggerFocusRing]
-  );
-
-  // Start Offline Replay of a specific or best preset run
-  const startReplay = useCallback(
-    async (targetRunId?: string, speed: ReplaySpeed = replaySpeed) => {
-      stopStream();
-      setNoticeBanner(null);
-
-      let availableRuns = runs;
-      if (availableRuns.length === 0) {
-        availableRuns = await refreshRunsList();
-      }
-      if (availableRuns.length === 0) {
-        setNoticeBanner('本地暂无可回放的历史运行记录，请先发起一次诊断。');
-        return;
-      }
-
-      const chosen =
-        (targetRunId ? availableRuns.find((r) => r.run_id === targetRunId) : null) ||
-        availableRuns.find(
-          (r) => r.is_preset && (r.fault_mode === 'E-401' || (r.preset_label ?? '').includes('纠偏'))
-        ) ||
-        availableRuns.find((r) => r.is_preset) ||
-        availableRuns[0];
-
-      if (!chosen) return;
-
+  const startReplayByRunId = useCallback(
+    (runId: string, speed: ReplaySpeed) => {
+      closeActiveStream();
       setIsEntryView(false);
+      setBannerError(null);
       setIsReplaying(true);
-      setReplaySpeed(speed);
-      setActiveRunId(chosen.run_id);
-      if (chosen.dataset_id) setSelectedDatasetId(chosen.dataset_id);
       setRunStatus('REPLAYING');
+      setRightTab('timeline');
+      setInspectorCollapsed(false);
       setEvents([]);
-      setResult(null);
-      setReportMd('');
-      setReportAnchors([]);
-      setTraceData(null);
-      setDiffData(null);
-      setLiveGrades(new Map());
-      setLiveRedlineRings(new Set());
-      setAnomalyRings(new Set());
-      setLiveSections([]);
-      setVerifyPassed(null);
-      setGradeFilter('all');
-      setActiveRightTab('timeline');
+      setAnomalyRings([]);
+      setLiveRingGrades([]);
+      setActiveRunId(runId);
 
-      const url = getRunReplayUrl(chosen.run_id, speed);
+      const url = getRunReplayUrl(runId, speed);
       streamCleanupRef.current = subscribeEventStream(url, {
-        onEvent: handleSseEvent,
-        onDone: async () => {
+        onEvent: handleStreamEvent,
+        onDone: () => {
           setIsReplaying(false);
-          await hydrateRunComplete(chosen.run_id, false);
+          void loadFullRunArtifacts(runId);
+          void refreshRunsList();
         },
-        onError: async (msg) => {
+        onError: (errMsg) => {
           setIsReplaying(false);
-          await hydrateRunComplete(chosen.run_id, false);
-          setNoticeBanner(msg);
+          setBannerError(errMsg);
+          void loadFullRunArtifacts(runId);
         },
       });
     },
-    [runs, replaySpeed, stopStream, refreshRunsList, handleSseEvent, hydrateRunComplete]
+    [closeActiveStream, handleStreamEvent, loadFullRunArtifacts, refreshRunsList]
   );
 
-  // Start Real Diagnosis Run
-  const handleStartDiagnosis = useCallback(async () => {
-    stopStream();
-    setNoticeBanner(null);
+  const handleWatchOfficialReplay = useCallback(() => {
+    const preferred =
+      runs.find((r) => (r.preset_label || '').includes('E-401')) ??
+      runs.find((r) => r.fault_mode === 'E-401') ??
+      runs[0];
+    if (preferred) {
+      startReplayByRunId(preferred.run_id, replaySpeed);
+    } else {
+      setIsEntryView(false);
+    }
+  }, [runs, replaySpeed, startReplayByRunId]);
+
+  const handleStartRun = useCallback(async () => {
+    if (!selectedDatasetId) return;
+    closeActiveStream();
+    setBannerError(null);
+    setIsEntryView(false);
     setIsReplaying(false);
+    setRightTab('timeline');
+    setInspectorCollapsed(false);
     setEvents([]);
     setResult(null);
-    setReportMd('');
-    setReportAnchors([]);
     setTraceData(null);
     setDiffData(null);
-    setLiveGrades(new Map());
-    setLiveRedlineRings(new Set());
-    setAnomalyRings(new Set());
-    setLiveSections([]);
-    setVerifyPassed(null);
-    setGradeFilter('all');
-    setActiveRightTab('timeline');
+    setAnomalyRings([]);
+    setLiveRingGrades([]);
 
     try {
-      const photoIds = analyzedPhotos
-        .filter((p) => p.status !== 'REJECTED')
-        .map((p) => p.photo_id);
       const created = await createRun({
         dataset_id: selectedDatasetId,
         rules_version: rules?.version,
-        photo_ids: photoIds,
+        photo_ids: visionItems.map((v) => v.photo_id),
         fault_mode: faultMode,
       });
-
       setActiveRunId(created.run_id);
-      setRunStatus(created.status || 'QUEUED');
+      setRunStatus(created.status);
 
       const url = getRunEventsUrl(created.run_id);
       streamCleanupRef.current = subscribeEventStream(url, {
-        onEvent: handleSseEvent,
-        onDone: async () => {
-          await hydrateRunComplete(created.run_id, false);
-          await refreshRunsList();
+        onEvent: handleStreamEvent,
+        onDone: () => {
+          void loadFullRunArtifacts(created.run_id);
+          void refreshRunsList();
         },
-        onError: async () => {
-          await hydrateRunComplete(created.run_id, false);
-          await refreshRunsList();
+        onError: (errMsg) => {
+          setBannerError(errMsg);
+          void loadFullRunArtifacts(created.run_id);
         },
       });
     } catch (err) {
-      setRunStatus('FAILED');
-      setNoticeBanner(err instanceof Error ? err.message : '启动诊断失败，请检查配置或切换离线回放。');
+      setBannerError(err instanceof Error ? err.message : '启动诊断任务失败');
     }
   }, [
-    stopStream,
-    analyzedPhotos,
     selectedDatasetId,
     rules?.version,
+    visionItems,
     faultMode,
-    handleSseEvent,
-    hydrateRunComplete,
+    closeActiveStream,
+    handleStreamEvent,
+    loadFullRunArtifacts,
     refreshRunsList,
   ]);
 
-  const handleCancelDiagnosis = useCallback(async () => {
+  const handleCancelRun = useCallback(async () => {
     if (!activeRunId) return;
     try {
       await cancelRun(activeRunId);
-      stopStream();
+      closeActiveStream();
       setRunStatus('CANCELLED');
-      setScanningRingIndex(null);
-      await refreshRunsList();
+      void refreshRunsList();
     } catch (err) {
-      setNoticeBanner(err instanceof Error ? err.message : '终止任务失败');
+      setBannerError(err instanceof Error ? err.message : '终止任务失败');
     }
-  }, [activeRunId, stopStream, refreshRunsList]);
-
-  // Dataset switching & upload
-  const handleSelectDataset = useCallback(
-    (dsId: string) => {
-      setSelectedDatasetId(dsId);
-      setResult(null);
-      setLiveGrades(new Map());
-      setLiveRedlineRings(new Set());
-      setAnomalyRings(new Set());
-      setLiveSections([]);
-      setGradeFilter('all');
-      setRunStatus('IDLE');
-      setVerifyPassed(null);
-      const ds = datasets.find((d) => d.dataset_id === dsId);
-      if (ds?.all_rings?.length) {
-        setSelectedRingId(ds.all_rings[0]);
-      }
-    },
-    [datasets]
-  );
+  }, [activeRunId, closeActiveStream, refreshRunsList]);
 
   const handleUploadDataset = useCallback(async (file: File) => {
     setUploadingDataset(true);
-    setNoticeBanner(null);
+    setBannerError(null);
     try {
       const ds = await uploadDataset(file);
-      setDatasets((prev) => [ds, ...prev.filter((d) => d.dataset_id !== ds.dataset_id)]);
+      setDatasets((prev) => [ds, ...prev.filter((x) => x.dataset_id !== ds.dataset_id)]);
       setSelectedDatasetId(ds.dataset_id);
-      setResult(null);
-      setLiveGrades(new Map());
-      setLiveSections([]);
-      setGradeFilter('all');
-      if (ds.all_rings?.length) setSelectedRingId(ds.all_rings[0]);
     } catch (err) {
-      setNoticeBanner(err instanceof Error ? err.message : '导入巡检表失败，请检查列格式。');
+      setBannerError(err instanceof Error ? err.message : '导入检测表格失败');
     } finally {
       setUploadingDataset(false);
     }
   }, []);
 
-  // Vision analysis (demo photo or local upload)
-  const handleAnalyzeDemoPhoto = useCallback(
-    async (dp: DemoPhotoItem) => {
-      setAnalyzingPhotoId(dp.photo_id);
-      setNoticeBanner(null);
+  const handleAnalyzeDemoPhoto = useCallback(async (photo: DemoPhotoItem) => {
+    setAnalyzingPhoto(true);
+    setBannerError(null);
+    try {
+      const analyzed = await analyzeDemoPhoto({
+        demo_photo_id: photo.photo_id,
+        ring_id: photo.demo_ring_id,
+        block_id: photo.segment_code,
+        mm_per_pixel: photo.mm_per_pixel,
+      });
+      const enriched: VisionEvidence = { ...analyzed, title_zh: photo.title_zh };
+      setVisionItems((prev) => [
+        enriched,
+        ...prev.filter((x) => x.photo_id !== enriched.photo_id),
+      ]);
+      setSelectedPhotoId(enriched.photo_id);
+      setSelectedRingId(enriched.ring_id);
+      setFocusRingNonce((n) => n + 1);
+      setRightTab('vision');
+      setInspectorCollapsed(false);
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : '病害影像分析失败');
+    } finally {
+      setAnalyzingPhoto(false);
+    }
+  }, []);
+
+  const handleUploadPhoto = useCallback(
+    async (params: { file: File; ringId: number; blockId: string; scale: number | null }) => {
+      setAnalyzingPhoto(true);
+      setBannerError(null);
       try {
-        const res = await analyzeDemoPhoto({
-          demo_photo_id: dp.photo_id,
-          ring_id: dp.demo_ring_id,
-          block_id: dp.segment_code,
-          mm_per_pixel: dp.mm_per_pixel,
+        const analyzed = await analyzeUploadedPhoto({
+          file: params.file,
+          ring_id: params.ringId,
+          block_id: params.blockId,
+          mm_per_pixel: params.scale,
         });
-        const enriched: VisionEvidence = { ...res, title_zh: dp.title_zh };
-        setAnalyzedPhotos((prev) => [
-          enriched,
-          ...prev.filter((p) => p.photo_id !== enriched.photo_id),
+        setVisionItems((prev) => [
+          analyzed,
+          ...prev.filter((x) => x.photo_id !== analyzed.photo_id),
         ]);
-        triggerFocusRing(enriched.ring_id);
-        setActiveRightTab('vision');
+        setSelectedPhotoId(analyzed.photo_id);
+        setSelectedRingId(analyzed.ring_id);
+        setFocusRingNonce((n) => n + 1);
+        setRightTab('vision');
+        setInspectorCollapsed(false);
       } catch (err) {
-        setNoticeBanner(err instanceof Error ? err.message : '视觉分析失败');
+        setBannerError(err instanceof Error ? err.message : '上传实拍分析失败');
       } finally {
-        setAnalyzingPhotoId(null);
+        setAnalyzingPhoto(false);
       }
     },
-    [triggerFocusRing]
+    []
   );
 
-  const handleUploadVisionPhoto = useCallback(
-    async (params: {
-      file: File;
-      ring_id: number;
-      block_id: string;
-      mm_per_pixel: number | null;
-    }) => {
-      setAnalyzingPhotoId('__upload__');
-      setNoticeBanner(null);
-      try {
-        const res = await analyzeUploadedPhoto(params);
-        setAnalyzedPhotos((prev) => [res, ...prev.filter((p) => p.photo_id !== res.photo_id)]);
-        triggerFocusRing(res.ring_id);
-        setActiveRightTab('vision');
-      } catch (err) {
-        setNoticeBanner(err instanceof Error ? err.message : '上传并分析病害照片失败');
-      } finally {
-        setAnalyzingPhotoId(null);
-      }
-    },
-    [triggerFocusRing]
-  );
-
-  // Vision HITL Confirm / Reject
-  const handleConfirmVisionItem = useCallback(
+  const handleConfirmVision = useCallback(
     async (decision: {
       photo_id: string;
       action: 'confirm' | 'reject';
-      defect_type: string;
-      mm_per_pixel: number | null;
-      width_mm: number | null;
-      length_m: number | null;
-      area_m2: number | null;
-      leakage_state: number | null;
-      redline_code: string | null;
-      note: string;
+      defect_type?: string;
+      mm_per_pixel?: number | null;
+      width_mm?: number | null;
+      area_m2?: number | null;
+      diameter_mm?: number | null;
+      depth_mm?: number | null;
+      redline_code?: string | null;
+      note?: string;
     }) => {
       setSubmittingVision(true);
-      setNoticeBanner(null);
+      setBannerError(null);
       try {
         if (activeRunId && runStatus === 'AWAITING_VISION_CONFIRM') {
-          const resp = await confirmVision(activeRunId, [decision]);
-          if (resp.vision_items) {
-            setAnalyzedPhotos(resp.vision_items);
-          }
-          if (resp.status) {
-            setRunStatus(resp.status);
-          }
-          if (resp.remaining_pending === 0) {
-            setActiveRightTab('timeline');
-          }
+          const res = await confirmVision(activeRunId, [decision]);
+          setVisionItems(res.vision_items);
         } else {
-          // Local pre-run confirmation in ledger
-          setAnalyzedPhotos((prev) =>
-            prev.map((p) => {
-              if (p.photo_id !== decision.photo_id) return p;
-              return {
-                ...p,
-                defect_type: decision.defect_type,
-                mm_per_pixel: decision.mm_per_pixel,
-                leakage_state: decision.leakage_state,
-                redline_flags: decision.redline_code ? [decision.redline_code] : [],
-                status: decision.action === 'confirm' ? 'CONFIRMED' : 'REJECTED',
-                needs_confirm: false,
-                measurements: {
-                  ...p.measurements,
-                  width_mm: decision.width_mm,
-                  length_m: decision.length_m,
-                  area_m2: decision.area_m2,
-                },
-              };
-            })
+          setVisionItems((prev) =>
+            prev.map((v) =>
+              v.photo_id === decision.photo_id
+                ? {
+                    ...v,
+                    status: decision.action === 'confirm' ? 'CONFIRMED' : 'REJECTED',
+                    needs_confirm: false,
+                    mm_per_pixel: decision.mm_per_pixel ?? v.mm_per_pixel,
+                  }
+                : v
+            )
           );
         }
       } catch (err) {
-        setNoticeBanner(err instanceof Error ? err.message : '提交人工复核决策失败');
+        setBannerError(err instanceof Error ? err.message : '提交人工复核失败');
       } finally {
         setSubmittingVision(false);
       }
@@ -682,281 +470,311 @@ export const App: React.FC = () => {
     [activeRunId, runStatus]
   );
 
-  // Dual run comparison
-  const handleToggleCompareRun = useCallback((runId: string) => {
-    setCompareIds((prev) => {
-      if (prev.includes(runId)) return prev.filter((id) => id !== runId);
-      if (prev.length >= 2) return [prev[1], runId];
-      return [...prev, runId];
-    });
-  }, []);
-
-  const handleOpenCompareModal = useCallback(async () => {
+  const handleOpenCompare = useCallback(async () => {
     if (compareIds.length !== 2) return;
-    setShowCompareModal(true);
-    setCompareLoading(true);
-    setCompareData(null);
+    setCompareModalOpen(true);
+    setCompareResult(null);
     try {
       const res = await compareRuns(compareIds[0], compareIds[1]);
-      setCompareData(res);
+      setCompareResult(res);
     } catch (err) {
-      setNoticeBanner(err instanceof Error ? err.message : '对比两次历史运行失败');
-      setShowCompareModal(false);
-    } finally {
-      setCompareLoading(false);
+      setBannerError(err instanceof Error ? err.message : '运行一致性对比失败');
     }
   }, [compareIds]);
 
-  // 4-way linkage: click ring -> highlight & sync right drawer
-  const handleSelectRing = useCallback(
-    (ringId: number) => {
-      setSelectedRingId(ringId);
-      if (traceData?.traces?.[`ring:${ringId}`]) {
-        setSelectedTraceId(`ring:${ringId}`);
-      }
-      if (activeRightTab === 'timeline') {
-        setActiveRightTab('vision');
-      }
-    },
-    [traceData, activeRightTab]
-  );
-
-  // Trace click from KPI bar or report anchors
-  const handleSelectTrace = useCallback(
-    (traceId: string) => {
-      setSelectedTraceId(traceId);
-      setActiveRightTab('report');
-      const entry = traceData?.traces?.[traceId];
-      if (entry?.ring_id !== undefined) {
-        triggerFocusRing(entry.ring_id);
-      } else if (traceId.startsWith('section:')) {
-        const parts = traceId.replace('section:', '').split('-').map(Number);
-        if (parts.length === 2 && !Number.isNaN(parts[0]) && !Number.isNaN(parts[1])) {
-          triggerFocusRing(parts[0], parts[1]);
-        }
-      }
-    },
-    [traceData, triggerFocusRing]
-  );
-
-  // Open Code Diff modal (fetch on demand if needed)
   const handleOpenDiffModal = useCallback(async () => {
-    if (activeRunId && !diffData) {
+    if (!activeRunId) return;
+    setDiffModalOpen(true);
+    if (!diffData || diffData.run_id !== activeRunId) {
       try {
         const d = await fetchRunDiff(activeRunId);
         setDiffData(d);
       } catch {
-        // show empty modal gracefully
+        // handled cleanly inside modal
       }
     }
-    setShowDiffModal(true);
   }, [activeRunId, diffData]);
 
-  // Open Providers modal (refresh latest status)
-  const handleOpenProvidersModal = useCallback(async () => {
-    setShowProvidersModal(true);
-    try {
-      const p = await fetchProviders();
-      setProviders(p);
-    } catch {
-      // keep existing
-    }
+  const handleSelectRing = useCallback((ringId: number) => {
+    setSelectedRingId(ringId);
+    setActiveTraceKey(`ring:${ringId}`);
+    setFocusRingNonce((n) => n + 1);
+    setRightTab('report');
+    setInspectorCollapsed(false);
   }, []);
+
+  const handleSelectCvBox = useCallback(
+    (ringId: number, photoId?: string, severity?: string) => {
+      if (isEntryView) setIsEntryView(false);
+      setSelectedRingId(ringId);
+      setActiveTraceKey(`ring:${ringId}`);
+      setInspectorCollapsed(false);
+      if (photoId) {
+        const existing = visionItems.find((v) => v.photo_id === photoId);
+        if (existing) {
+          setSelectedPhotoId(existing.photo_id);
+          setRightTab('vision');
+          return;
+        }
+        const demo = demoPhotos.find((d) => d.photo_id === photoId);
+        if (demo && severity === 'amber') {
+          void handleAnalyzeDemoPhoto(demo);
+          return;
+        }
+      }
+      setRightTab(severity === 'amber' ? 'vision' : 'report');
+    },
+    [isEntryView, visionItems, demoPhotos, handleAnalyzeDemoPhoto]
+  );
 
   const handleWebGLUnavailable = useCallback(() => {
     setWebglFailed(true);
     setViewMode('unfold2d');
   }, []);
 
-  return (
-    <div className="h-screen w-screen flex flex-col overflow-hidden bg-[#F4F6F8] text-[#141B24] relative">
-      {/* Subtle fixed mineral grain overlay (z-1, pointer-events: none) */}
-      <MineralNoiseOverlay />
-
-      {/* Top 52px Control Bar (hidden on Entry View) */}
-      {!isEntryView && (
-        <TopControlBar
-          rulesVersion={rules?.version || 'cecs788_v1.0'}
-          runStatus={runStatus}
-          isRunning={isRunning}
-          isReplaying={isReplaying}
-          replaySpeed={replaySpeed}
-          faultMode={faultMode}
-          hasReplaySource={runs.length > 0}
-          onReturnToEntry={() => setIsEntryView(true)}
-          onOpenRulesModal={() => setShowRulesModal(true)}
-          onOpenProvidersModal={handleOpenProvidersModal}
-          onFaultModeChange={setFaultMode}
-          onStartReplay={(spd) => startReplay(activeRunId || undefined, spd || '2')}
-          onChangeReplaySpeed={(spd) => {
-            setReplaySpeed(spd);
-            if (isReplaying && activeRunId) {
-              startReplay(activeRunId, spd);
-            }
-          }}
-          onStartDiagnosis={handleStartDiagnosis}
-          onCancelDiagnosis={handleCancelDiagnosis}
-        />
-      )}
-
-      {/* Non-blocking Notice Banner */}
-      {!isEntryView && noticeBanner && (
-        <div
-          id="workbench-notice-banner"
-          className="px-4 py-1.5 bg-[#FCECE5] border-b border-[#C75126] text-[#141B24] text-[12px] flex items-center justify-between gap-2 z-20 shrink-0"
-        >
-          <span className="inline-flex items-center gap-1.5">
-            <AlertCircle className="w-[14px] h-[14px] text-[#C75126] shrink-0" strokeWidth={2} />
-            <span>{noticeBanner}</span>
-          </span>
-          <button
-            type="button"
-            onClick={() => setNoticeBanner(null)}
-            aria-label="关闭提示"
-            className="text-[#465260] hover:text-[#141B24]"
-          >
-            <X className="w-[14px] h-[14px]" strokeWidth={2} />
-          </button>
-        </div>
-      )}
-
-      {/* Main 3-Column Workspace (CenterCanvasArea stays mounted at stable slot!) */}
-      <div className="flex-1 min-h-0 flex relative overflow-hidden">
-        {!isEntryView && (
-          <LeftSidebar
-            collapsed={leftCollapsed}
-            datasets={datasets}
-            selectedDatasetId={selectedDatasetId}
-            demoPhotos={demoPhotos}
-            analyzedPhotos={analyzedPhotos}
-            runs={runs}
-            activeRunId={activeRunId}
-            compareIds={compareIds}
-            isRunning={isRunning}
-            uploadingDataset={uploadingDataset}
-            analyzingPhotoId={analyzingPhotoId}
-            onToggleCollapse={() => setLeftCollapsed((v) => !v)}
-            onSelectDataset={handleSelectDataset}
-            onUploadDataset={handleUploadDataset}
-            onAnalyzeDemoPhoto={handleAnalyzeDemoPhoto}
-            onUploadVisionPhoto={handleUploadVisionPhoto}
-            onSelectPhoto={(ph) => {
-              triggerFocusRing(ph.ring_id);
-              setActiveRightTab('vision');
-            }}
-            onToggleCompareRun={handleToggleCompareRun}
-            onOpenCompareModal={handleOpenCompareModal}
-            onReplayRun={(rid) => startReplay(rid, '2')}
-            onOpenRunDetail={(rid) => {
-              stopStream();
-              setIsReplaying(false);
-              hydrateRunComplete(rid, true);
-            }}
-          />
-        )}
-
-        <CenterCanvasArea
-          key="shared-center-canvas"
-          isEntryView={isEntryView}
-          rings={rings}
-          ringResultMap={ringResultMap}
-          liveGrades={liveGrades}
-          liveRedlineRings={liveRedlineRings}
-          anomalyRings={anomalyRings}
-          scanningRingIndex={scanningRingIndex}
-          sections={sections}
-          photos={analyzedPhotos}
-          result={result}
-          verifyPassed={verifyPassed}
-          rounds={rounds}
-          elapsedS={elapsedS}
-          viewMode={viewMode}
-          webglFailed={webglFailed}
-          gradeFilter={gradeFilter}
-          selectedRingId={selectedRingId}
-          focusCommand={focusCommand}
-          resetCameraNonce={resetCameraNonce}
-          jointType={selectedDataset?.joint_type}
-          onViewModeChange={setViewMode}
-          onGradeFilterChange={setGradeFilter}
-          onJumpToRing={(rid) => {
-            triggerFocusRing(rid);
-            if (traceData?.traces?.[`ring:${rid}`]) {
-              setSelectedTraceId(`ring:${rid}`);
-            }
-          }}
-          onSelectRing={handleSelectRing}
-          onResetCamera={() => setResetCameraNonce((n) => n + 1)}
-          onWebGLUnavailable={handleWebGLUnavailable}
-          onTraceMetric={handleSelectTrace}
-        />
-
-        {!isEntryView && (
-          <RightDrawer
-            expanded={rightExpanded}
-            activeTab={activeRightTab}
-            runId={activeRunId}
-            runStatus={runStatus}
-            events={events}
-            selectedRingId={selectedRingId}
-            ringResultMap={ringResultMap}
-            photos={analyzedPhotos}
-            result={result}
-            reportMd={reportMd}
-            reportAnchors={reportAnchors}
-            traceData={traceData}
-            selectedTraceId={selectedTraceId}
-            diffData={diffData}
-            artifacts={artifacts}
-            llmCalls={llmCalls}
-            submittingVision={submittingVision}
-            onToggleExpand={() => setRightExpanded((v) => !v)}
-            onTabChange={setActiveRightTab}
-            onOpenDiffModal={handleOpenDiffModal}
-            onSelectTrace={handleSelectTrace}
-            onFocusRing={triggerFocusRing}
-            onConfirmVisionItem={handleConfirmVisionItem}
-            onRetryDiagnosis={handleStartDiagnosis}
-            onEnterReplay={() => startReplay(undefined, '2')}
-          />
-        )}
-      </div>
-
-      {/* 1-Screen Engineering Cover Overlay sharing the exact live 3D Canvas */}
-      <EntryOverlay
-        visible={isEntryView}
-        rulesVersion={rules?.version || 'cecs788_v1.0'}
-        onEnterWorkbench={() => setIsEntryView(false)}
-        onStartBenchmarkReplay={() => startReplay(undefined, '2')}
-      />
-
-      {/* On-Demand Modals */}
-      <ProviderConfigModal
-        open={showProvidersModal}
-        data={providers}
-        onClose={() => setShowProvidersModal(false)}
-        onUpdated={(next) => setProviders(next)}
-      />
-
-      <CodeDiffModal
-        open={showDiffModal}
-        diffData={diffData}
-        onClose={() => setShowDiffModal(false)}
-      />
-
-      <CompareRunsModal
-        open={showCompareModal}
-        data={compareData}
-        loading={compareLoading}
-        onClose={() => setShowCompareModal(false)}
-      />
-
-      <RulesViewerModal
-        open={showRulesModal}
-        rules={rules}
-        onClose={() => setShowRulesModal(false)}
-      />
-    </div>
+  const handleToggleDrawer = useCallback(
+    (section: DrawerSection) => {
+      if (drawerOpen && drawerSection === section) {
+        setDrawerOpen(false);
+      } else {
+        setDrawerSection(section);
+        setDrawerOpen(true);
+      }
+    },
+    [drawerOpen, drawerSection]
   );
-};
+
+  return (
+    <MotionConfig reducedMotion="user">
+      <div className="relative h-dvh w-screen overflow-hidden bg-[#090B0F] text-[#F1F4F8]">
+        {/* Full-Bleed 3D LiDAR Stage + 2D Matrix + Floating Bottom Telemetry Dock */}
+        <CenterCanvasArea
+          allRings={allRings}
+          result={result}
+          liveRingGrades={liveRingGrades}
+          anomalyRings={anomalyRings}
+          redlineHits={effectiveRedlines}
+          countermeasureSections={effectiveSections}
+          visionItems={visionItems}
+          currentRun={currentRun}
+          viewMode={viewMode}
+          showCvBoxes={showCvBoxes}
+          filterGrade={filterGrade}
+          selectedRingId={selectedRingId}
+          isEntryView={isEntryView}
+          inspectorCollapsed={inspectorCollapsed}
+          resetCameraNonce={resetCameraNonce}
+          focusRingNonce={focusRingNonce}
+          onSelectRing={handleSelectRing}
+          onSelectCvBox={handleSelectCvBox}
+          onChangeFilter={setFilterGrade}
+          onJumpRing={(rid) => {
+            setSelectedRingId(rid);
+            setActiveTraceKey(`ring:${rid}`);
+            setFocusRingNonce((n) => n + 1);
+            setRightTab('report');
+            setInspectorCollapsed(false);
+          }}
+          onClickKpiTrace={(traceKey, focusRing) => {
+            setActiveTraceKey(traceKey);
+            if (focusRing) {
+              setSelectedRingId(focusRing);
+              setFocusRingNonce((n) => n + 1);
+            }
+            setRightTab('report');
+            setInspectorCollapsed(false);
+          }}
+          onWebGLUnavailable={handleWebGLUnavailable}
+        />
+
+        {/* 1-Screen Poster Entry Overlay */}
+        <EntryOverlay
+          visible={isEntryView}
+          rulesVersion={rules?.version || 'cecs788_v1.0'}
+          outerDiameterMm={activeDataset?.outer_diameter_mm || 6200}
+          ringCount={allRings.length}
+          onEnterWorkbench={() => {
+            setIsEntryView(false);
+            if (!currentRun && runs.length > 0) {
+              void loadFullRunArtifacts(runs[0].run_id);
+            }
+          }}
+          onWatchReplay={handleWatchOfficialReplay}
+          onOpenRules={() => setRulesModalOpen(true)}
+        />
+
+        {/* Full-Bleed Workbench HUD Chrome */}
+        {!isEntryView && (
+          <>
+            <TopControlBar
+              datasetName={activeDataset?.name || '国标 81 环官方基准'}
+              runStatus={runStatus}
+              isRunning={isRunning}
+              isReplaying={isReplaying}
+              replaySpeed={replaySpeed}
+              faultMode={faultMode}
+              viewMode={viewMode}
+              showCvBoxes={showCvBoxes}
+              webglFailed={webglFailed}
+              onBackToEntry={() => {
+                setDrawerOpen(false);
+                if (viewMode === 'unfold2d' && !webglFailed) setViewMode('hybrid');
+                setIsEntryView(true);
+              }}
+              onOpenDatasetDrawer={() => handleToggleDrawer('datasets')}
+              onChangeViewMode={setViewMode}
+              onToggleCvBoxes={() => setShowCvBoxes((v) => !v)}
+              onChangeFaultMode={setFaultMode}
+              onChangeReplaySpeed={(spd) => {
+                setReplaySpeed(spd);
+                if (isReplaying && activeRunId) {
+                  startReplayByRunId(activeRunId, spd);
+                }
+              }}
+              onStartRun={() => void handleStartRun()}
+              onCancelRun={() => void handleCancelRun()}
+              onTriggerReplay={handleWatchOfficialReplay}
+              onOpenProviders={() => setProvidersModalOpen(true)}
+            />
+
+            <LeftSidebar
+              drawerOpen={drawerOpen}
+              drawerSection={drawerSection}
+              datasets={datasets}
+              selectedDatasetId={selectedDatasetId}
+              demoPhotos={demoPhotos}
+              visionItems={visionItems}
+              runs={runs}
+              activeRunId={activeRunId}
+              compareIds={compareIds}
+              uploadingDataset={uploadingDataset}
+              analyzingPhoto={analyzingPhoto}
+              onToggleDrawer={handleToggleDrawer}
+              onCloseDrawer={() => setDrawerOpen(false)}
+              onSelectDataset={(dsId) => {
+                setSelectedDatasetId(dsId);
+                setFilterGrade('all');
+              }}
+              onUploadDataset={(f) => void handleUploadDataset(f)}
+              onAnalyzeDemoPhoto={(p) => void handleAnalyzeDemoPhoto(p)}
+              onUploadPhoto={(p) => void handleUploadPhoto(p)}
+              onSelectVisionItem={(pid, rid) => {
+                setSelectedPhotoId(pid);
+                setSelectedRingId(rid);
+                setFocusRingNonce((n) => n + 1);
+                setRightTab('vision');
+                setInspectorCollapsed(false);
+              }}
+              onViewRun={(rid) => {
+                closeActiveStream();
+                setIsReplaying(false);
+                void loadFullRunArtifacts(rid);
+              }}
+              onReplayRun={(rid) => startReplayByRunId(rid, replaySpeed)}
+              onToggleCompareId={(rid) =>
+                setCompareIds((prev) =>
+                  prev.includes(rid)
+                    ? prev.filter((x) => x !== rid)
+                    : prev.length >= 2
+                    ? [prev[1], rid]
+                    : [...prev, rid]
+                )
+              }
+              onOpenCompare={() => void handleOpenCompare()}
+              onResetCamera={() => setResetCameraNonce((n) => n + 1)}
+              onOpenRules={() => setRulesModalOpen(true)}
+            />
+
+            <RightDrawer
+              activeTab={rightTab}
+              collapsed={inspectorCollapsed}
+              events={events}
+              visionItems={visionItems}
+              demoPhotos={demoPhotos}
+              selectedPhotoId={selectedPhotoId}
+              selectedRingId={selectedRingId}
+              activeTraceKey={activeTraceKey}
+              currentRun={currentRun}
+              result={result}
+              reportMd={reportMd}
+              reportAnchors={reportAnchors}
+              traceData={traceData}
+              diffData={diffData}
+              llmCalls={llmCalls}
+              submittingVision={submittingVision}
+              analyzingPhoto={analyzingPhoto}
+              onChangeTab={setRightTab}
+              onToggleCollapse={() => setInspectorCollapsed((v) => !v)}
+              onSelectPhoto={(pid, rid) => {
+                setSelectedPhotoId(pid);
+                setSelectedRingId(rid);
+                setFocusRingNonce((n) => n + 1);
+              }}
+              onAnalyzeDemoPhoto={(p) => void handleAnalyzeDemoPhoto(p)}
+              onConfirmVision={(d) => void handleConfirmVision(d)}
+              onFocusRing={(rid) => {
+                setSelectedRingId(rid);
+                setActiveTraceKey(`ring:${rid}`);
+                setFocusRingNonce((n) => n + 1);
+                if (viewMode === 'unfold2d' && !webglFailed) setViewMode('hybrid');
+              }}
+              onSelectTraceKey={(key) => {
+                setActiveTraceKey(key);
+                if (key.startsWith('ring:')) {
+                  const rid = Number(key.replace('ring:', ''));
+                  if (!Number.isNaN(rid)) {
+                    setSelectedRingId(rid);
+                    setFocusRingNonce((n) => n + 1);
+                  }
+                }
+              }}
+              onOpenDiffModal={() => void handleOpenDiffModal()}
+            />
+          </>
+        )}
+
+        {/* Non-blocking Error Toast */}
+        {bannerError && (
+          <div
+            role="alert"
+            className="glass-surface fixed left-1/2 top-[68px] z-40 flex -translate-x-1/2 items-center gap-3 rounded-[9px] border-[#E5484D]/50 bg-[#1B1115]/92 px-3.5 py-2 text-[12px] text-[#FECACA]"
+          >
+            <span>{bannerError}</span>
+            <button
+              type="button"
+              onClick={() => setBannerError(null)}
+              className="rounded px-1.5 py-0.5 text-[11px] text-[#FCA5A5] hover:bg-white/10"
+            >
+              关闭
+            </button>
+          </div>
+        )}
+
+        {/* 4 Native <dialog> Modals */}
+        <ProviderConfigModal
+          open={providersModalOpen}
+          data={providersData}
+          onClose={() => setProvidersModalOpen(false)}
+          onUpdated={setProvidersData}
+        />
+        <CodeDiffModal
+          open={diffModalOpen}
+          diffData={diffData}
+          onClose={() => setDiffModalOpen(false)}
+        />
+        <CompareRunsModal
+          open={compareModalOpen}
+          data={compareResult}
+          onClose={() => setCompareModalOpen(false)}
+        />
+        <RulesModal
+          open={rulesModalOpen}
+          rules={rules}
+          onClose={() => setRulesModalOpen(false)}
+        />
+      </div>
+    </MotionConfig>
+  );
+}
+
 export default App;
