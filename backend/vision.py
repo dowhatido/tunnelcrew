@@ -86,9 +86,9 @@ def load_demo_manifest() -> list[dict[str, Any]]:
 
 
 def _extract_json_block(text: str) -> dict[str, Any] | None:
-    if not text:
+    s = re.sub(r"<think>.*?</think>", "", text or "", flags=re.DOTALL).strip()
+    if not s:
         return None
-    s = text.strip()
     m = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", s, flags=re.DOTALL)
     if m:
         s = m.group(1)
@@ -439,9 +439,10 @@ class LVLMOpenCVDetector(BaseDefectDetector):
                 run_id=run_id,
                 round_num=0,
                 temperature=0.0,
-                max_tokens=400,
-                timeout_s=10.0,
+                max_tokens=2048,
+                timeout_s=25.0,
                 max_retries=0,
+                response_format={"type": "json_object"},
             )
             return _extract_json_block(res["content"])
         except ProviderCallError:

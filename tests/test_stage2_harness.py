@@ -17,10 +17,11 @@ import pytest
 from fastapi.testclient import TestClient
 
 from backend import ast_sandbox, calc_oracle, rules_loader
-from backend.agents import verify_and_lock_report
+from backend.agents import LLMAgentDriver, _extract_json, _extract_python_code, verify_and_lock_report
 from backend.app import create_app
 from backend.providers import ProviderManager
 from backend.storage import AuditStorage, PROJECT_ROOT
+from backend.vision import _extract_json_block
 
 
 @pytest.fixture()
@@ -491,3 +492,118 @@ def test_three_run_consistency_trace_artifacts_standalone_and_replay(test_env, t
     assert all(ev["payload"].get("replay") is True for ev in replayed)
 
     assert client.get("/api/runs/nonexistent_run_999/replay").status_code == 404
+
+
+def test_reasoning_model_truncation_retry_and_no_cache_html(test_env, monkeypatch: pytest.MonkeyPatch) -> None:
+    """回归验证：<think> 剥离、推理截断自动扩容重试、response_format 400 回退、纯净中文失败文案与首页防缓存头。"""
+    import httpx
+
+    app, client, _ = test_env
+
+    # 1. <think>...</think> 剥离
+    j_obj = _extract_json('<think>推理过程...</think>\n```json\n{"tasks":[{"id":"T1","title":"步1","method":"cecs788"}]}\n```')
+    assert j_obj is not None and j_obj["tasks"][0]["id"] == "T1"
+    py_code = _extract_python_code("<think>思考一下</think>\n```python\nprint('ok')\n")
+    assert py_code == "print('ok')"
+    v_obj = _extract_json_block('<think>分析图像</think>{"defect_type":"crack","confidence":0.91}')
+    assert v_obj == {"defect_type": "crack", "confidence": 0.91}
+
+    # 2. 推理模型首次 finish_reason=length + 空 content -> 自动倍增 max_tokens 重试成功
+    pm = app.state.providers
+    seen_bodies: list[dict] = []
+
+    class _FakeResp:
+        def __init__(self, status_code: int, payload: dict) -> None:
+            self.status_code = status_code
+            self._payload = payload
+
+        def json(self) -> dict:
+            return self._payload
+
+    def _fake_post_truncation(self, url, headers=None, json=None):
+        seen_bodies.append(dict(json or {}))
+        if len(seen_bodies) == 1:
+            return _FakeResp(
+                200,
+                {
+                    "choices": [{"finish_reason": "length", "message": {"role": "assistant", "content": "", "reasoning_content": "thinking..."}}],
+                    "usage": {"prompt_tokens": 120, "completion_tokens": 600, "completion_tokens_details": {"reasoning_tokens": 600}},
+                },
+            )
+        return _FakeResp(
+            200,
+            {
+                "choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": '{"ok": true}'}}],
+                "usage": {"prompt_tokens": 120, "completion_tokens": 700, "completion_tokens_details": {"reasoning_tokens": 580}},
+            },
+        )
+
+    monkeypatch.setattr(httpx.Client, "post", _fake_post_truncation)
+    route = {"provider_id": "deepseek", "model": "deepseek-flash", "base_url": "https://api.deepseek.com/v1", "api_key": "sk-test-key", "requires_key": True}
+    res = pm.chat_completion(
+        "planner",
+        [{"role": "user", "content": "plan"}],
+        max_tokens=600,
+        response_format={"type": "json_object"},
+        route_override=route,
+    )
+    assert res["content"] == '{"ok": true}'
+    assert res["finish_reason"] == "stop"
+    assert res["reasoning_tokens"] == 580
+    assert len(seen_bodies) == 2
+    assert seen_bodies[0]["max_tokens"] == 600
+    assert seen_bodies[1]["max_tokens"] == 1200
+
+    # 3. 第三方端点不支持 response_format 返回 HTTP 400 -> 自动去掉该参数重试成功
+    seen_400: list[dict] = []
+
+    def _fake_post_400_rf(self, url, headers=None, json=None):
+        seen_400.append(dict(json or {}))
+        if "response_format" in (json or {}):
+            return _FakeResp(400, {"error": "response_format unsupported"})
+        return _FakeResp(
+            200,
+            {
+                "choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": '{"ok": 2}'}}],
+                "usage": {"prompt_tokens": 50, "completion_tokens": 20},
+            },
+        )
+
+    monkeypatch.setattr(httpx.Client, "post", _fake_post_400_rf)
+    res2 = pm.chat_completion(
+        "reviewer",
+        [{"role": "user", "content": "review"}],
+        max_tokens=1024,
+        response_format={"type": "json_object"},
+        route_override=route,
+    )
+    assert res2["content"] == '{"ok": 2}'
+    assert len(seen_400) == 2
+    assert "response_format" in seen_400[0]
+    assert "response_format" not in seen_400[1]
+
+    # 4. 规划智能体连续两次返回非结构化文本 -> 错误文案不含 Planner / JSON 等内部词
+    def _fake_post_bad_plan(self, url, headers=None, json=None):
+        return _FakeResp(
+            200,
+            {
+                "choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": "抱歉我无法生成"}}],
+                "usage": {"prompt_tokens": 80, "completion_tokens": 10},
+            },
+        )
+
+    monkeypatch.setattr(httpx.Client, "post", _fake_post_bad_plan)
+    pm.update_provider({"provider_id": "deepseek", "api_key": "sk-test-plan-1234", "model": "deepseek-flash"})
+    driver = LLMAgentDriver(pm)
+    with pytest.raises(ValueError) as exc_info:
+        driver.plan({"name": "测试", "ring_count": 81, "record_count": 172, "warnings": []}, "cecs788_v1.0", run_id="r_test", round_num=1)
+    err_text = str(exc_info.value)
+    assert "Planner" not in err_text
+    assert "JSON" not in err_text
+    assert "规划智能体连续 2 次" in err_text
+
+    # 5. GET / 返回 no-cache 响应头（当 web/dist/index.html 存在时）
+    if (PROJECT_ROOT / "web" / "dist" / "index.html").is_file():
+        r_idx = client.get("/")
+        assert r_idx.status_code == 200
+        assert "no-cache" in r_idx.headers.get("cache-control", "").lower()

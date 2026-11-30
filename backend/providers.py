@@ -89,7 +89,7 @@ ERROR_ZH_MAP: dict[str, str] = {
     "no_key": "未配置有效模型凭据，请在模型配置中填写或切入离线回放",
     "auth_401": "模型服务鉴权失败（401），请核对凭据或重新配置",
     "rate_429": "模型服务请求限流（429），已重试仍受限，请稍后再试",
-    "timeout": "模型服务响应超时（>25 秒），已终止等待",
+    "timeout": "模型服务响应超时，已终止等待",
     "network": "无法连接外部模型服务（网络中断或地址不可达），可一键切入离线回放",
     "server_5xx": "外部模型服务内部异常（5xx），已重试仍不可用",
     "bad_response": "模型返回内容无法解析为预期结构",
@@ -475,9 +475,10 @@ class ProviderManager:
         max_tokens: int = 2048,
         timeout_s: float = 25.0,
         max_retries: int = 1,
+        response_format: dict[str, Any] | None = None,
         route_override: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        """执行 OpenAI 兼容 chat/completions 请求：25s 超时，429/5xx/timeout 最多重试 1 次，全部入库 llm_calls。"""
+        """执行 OpenAI 兼容 chat/completions 请求：支持推理截断扩容与 response_format 兼容回退，全部入库 llm_calls。"""
         route = route_override or self.resolve_route(agent_role)
         pid = route["provider_id"]
         model = route["model"]
@@ -506,13 +507,18 @@ class ProviderManager:
             "temperature": temperature,
             "max_tokens": max_tokens,
         }
+        if response_format:
+            body["response_format"] = response_format
 
         last_err_code = "network"
         last_err_msg = ERROR_ZH_MAP["network"]
         t0 = time.monotonic()
 
-        attempts = max(1, min(2, int(max_retries) + 1))
-        for attempt in range(attempts):  # 最多重试 1 次（总调用 <= 2 次）
+        net_retries_left = max(0, min(1, int(max_retries)))
+        dropped_response_format = False
+        expanded_tokens = False
+
+        while True:
             try:
                 with httpx.Client(timeout=timeout_s) as client:
                     resp = client.post(endpoint, headers=headers, json=body)
@@ -523,7 +529,9 @@ class ProviderManager:
                     if not choices:
                         last_err_code, last_err_msg = "bad_response", ERROR_ZH_MAP["bad_response"]
                         break
-                    content = choices[0].get("message", {}).get("content", "")
+                    choice0 = choices[0] or {}
+                    finish_reason = choice0.get("finish_reason")
+                    content = (choice0.get("message") or {}).get("content", "")
                     if isinstance(content, list):
                         content = "".join(
                             str(part.get("text", "")) for part in content if isinstance(part, dict)
@@ -532,6 +540,22 @@ class ProviderManager:
                     usage = data.get("usage") or {}
                     pt = int(usage.get("prompt_tokens") or 0)
                     ct = int(usage.get("completion_tokens") or 0)
+                    reasoning_tokens = int(
+                        (usage.get("completion_tokens_details") or {}).get("reasoning_tokens") or 0
+                    )
+
+                    # 推理截断自愈保护：思考模型在 max_tokens 内耗尽预算导致空内容或结构化输出截断时自动扩容重试一次
+                    if (
+                        finish_reason == "length"
+                        and agent_role != "probe"
+                        and (not content_str.strip() or response_format is not None)
+                        and int(body["max_tokens"]) < 8192
+                        and not expanded_tokens
+                    ):
+                        body["max_tokens"] = min(8192, int(body["max_tokens"]) * 2)
+                        expanded_tokens = True
+                        continue
+
                     self._record_call(
                         call_id, run_id, round_num, agent_role, pid, model, base_url,
                         pt, ct, latency_ms, "ok", None, in_digest, _digest_text(content_str)
@@ -545,17 +569,27 @@ class ProviderManager:
                         "content": content_str,
                         "prompt_tokens": pt,
                         "completion_tokens": ct,
+                        "reasoning_tokens": reasoning_tokens,
+                        "finish_reason": finish_reason,
                         "latency_ms": latency_ms,
                     }
+
+                if resp.status_code == 400 and "response_format" in body and not dropped_response_format:
+                    body.pop("response_format", None)
+                    dropped_response_format = True
+                    continue
+
                 last_err_code, last_err_msg = self._classify_http_error(None, resp.status_code)
                 if resp.status_code in (429,) or resp.status_code >= 500:
-                    if attempt == 0:
+                    if net_retries_left > 0:
+                        net_retries_left -= 1
                         time.sleep(0.5)
                         continue
                 break
             except Exception as exc:
                 last_err_code, last_err_msg = self._classify_http_error(exc, None)
-                if last_err_code == "timeout" and attempt == 0:
+                if last_err_code == "timeout" and net_retries_left > 0:
+                    net_retries_left -= 1
                     continue
                 break
 

@@ -17,10 +17,14 @@ from typing import Any
 from backend.providers import ProviderCallError, ProviderManager
 
 
+def _strip_think_tags(text: str) -> str:
+    return re.sub(r"<think>.*?</think>", "", text or "", flags=re.DOTALL).strip()
+
+
 def _extract_json(text: str) -> dict[str, Any] | None:
-    if not text:
+    s = _strip_think_tags(text)
+    if not s:
         return None
-    s = text.strip()
     m = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", s, flags=re.DOTALL)
     if m:
         s = m.group(1)
@@ -37,23 +41,32 @@ def _extract_json(text: str) -> dict[str, Any] | None:
 
 
 def _extract_python_code(text: str) -> str:
-    if not text:
+    s = _strip_think_tags(text)
+    if not s:
         return ""
-    m = re.search(r"```(?:python)?\s*(.*?)```", text, flags=re.DOTALL)
-    return m.group(1).strip() if m else text.strip()
+    m = re.search(r"```(?:python)?\s*(.*?)```", s, flags=re.DOTALL)
+    if m:
+        return m.group(1).strip()
+    if s.startswith("```"):
+        lines = s.splitlines()
+        lines = lines[1:]
+        if lines and lines[-1].strip() == "```":
+            lines = lines[:-1]
+        return "\n".join(lines).strip()
+    return s
 
 
 def validate_plan_schema(plan: dict[str, Any] | None) -> tuple[bool, str]:
     if not isinstance(plan, dict):
-        return False, "计划不是合法 JSON 对象"
+        return False, "执行计划未形成有效结构化对象"
     tasks = plan.get("tasks")
     if not isinstance(tasks, list) or not (1 <= len(tasks) <= 4):
-        return False, f"子任务数量必须满足 1 <= len(tasks) <= 4，收到 {len(tasks) if isinstance(tasks, list) else '非列表'}"
+        return False, f"子任务数量必须为 1 至 4 项，当前收到 {len(tasks) if isinstance(tasks, list) else '非列表'}"
     for idx, t in enumerate(tasks):
         if not isinstance(t, dict) or not t.get("title") or not t.get("method"):
-            return False, f"第 {idx+1} 个子任务缺少 title 或 method"
+            return False, f"第 {idx+1} 个子任务缺少步骤标题或评估方法"
     if not isinstance(plan.get("applicable_methods"), list):
-        return False, "缺少 applicable_methods 列表"
+        return False, "执行计划缺少适用评估方法清单"
     return True, ""
 
 
@@ -583,30 +596,46 @@ class LLMAgentDriver:
 
     def plan(self, dataset_summary: dict[str, Any], rules_version: str, *, run_id: str, round_num: int) -> dict[str, Any]:
         sys_prompt = (
-            "你是盾构隧道健康诊断规划智能体（Planner）。仅输出严格合法的 JSON 对象，不要任何解释。\n"
-            "格式：{\"tasks\":[{\"id\":\"T1\",\"title\":\"...\",\"method\":\"cecs788|tsi|cloud_copula\",\"rule_refs\":[\"...\"]}],"
-            "\"applicable_methods\":[\"T/CECS 788-2020\",\"TSI\",\"云-Copula-证据理论\"],\"warnings\":[]}\n"
+            "你是盾构隧道健康诊断规划智能体。思考请简短直接，仅输出严格结构化计划对象，不要任何多余解释。\n"
+            '格式：{"tasks":[{"id":"T1","title":"...","method":"cecs788|tsi|cloud_copula","rule_refs":["..."]}],'
+            '"applicable_methods":["T/CECS 788-2020","TSI","云-Copula-证据理论"],"warnings":[]}\n'
             "硬约束：tasks 长度必须在 1 到 4 之间。"
         )
         user_prompt = (
             f"数据集：{dataset_summary.get('name')}，环数 {dataset_summary.get('ring_count')}，"
             f"记录数 {dataset_summary.get('record_count')}，规则版本 {rules_version}，"
-            f"告警：{dataset_summary.get('warnings')}。请输出执行计划 JSON。"
+            f"告警：{dataset_summary.get('warnings')}。请直接输出结构化执行计划。"
         )
         last_err = ""
         for attempt in range(2):
             msgs = [
                 {"role": "system", "content": sys_prompt},
-                {"role": "user", "content": user_prompt + (f"\n上次校验错误：{last_err}，请严格修正 JSON。" if last_err else "")},
+                {"role": "user", "content": user_prompt + (f"\n上次校验错误：{last_err}，请修正并仅输出合法结构化对象。" if last_err else "")},
             ]
-            res = self.pm.chat_completion("planner", msgs, run_id=run_id, round_num=round_num, temperature=0.0, max_tokens=600)
+            res = self.pm.chat_completion(
+                "planner",
+                msgs,
+                run_id=run_id,
+                round_num=round_num,
+                temperature=0.0,
+                max_tokens=4096,
+                timeout_s=35.0,
+                response_format={"type": "json_object"},
+            )
             parsed = _extract_json(res["content"])
+            if isinstance(parsed, dict) and isinstance(parsed.get("tasks"), list) and len(parsed["tasks"]) > 0:
+                parsed["tasks"] = parsed["tasks"][:4]
+                if not isinstance(parsed.get("applicable_methods"), list):
+                    parsed["applicable_methods"] = ["T/CECS 788-2020", "TSI", "云-Copula-证据理论"]
+                for task in parsed["tasks"]:
+                    if isinstance(task, dict) and task.get("title") and not task.get("method"):
+                        task["method"] = "cecs788"
             ok, err = validate_plan_schema(parsed)
             if ok and parsed is not None:
                 parsed["rules_version"] = rules_version
                 return parsed
             last_err = err
-        raise ValueError(f"Planner 连续 2 次输出非法计划 JSON：{last_err}")
+        raise ValueError(f"规划智能体连续 2 次未返回完整执行方案：{last_err}")
 
     def generate_code(
         self,
@@ -629,9 +658,9 @@ class LLMAgentDriver:
             fix_instructions=fix_instructions, force_unfixable=force_unfixable,
         )
         sys_prompt = (
-            "你是盾构隧道计算编程智能体（Coder）。根据计划与参考骨架，输出 80~150 行纯 Python 独立脚本 calc_agent.py（放在 ```python ``` 代码块中）。\n"
+            "你是盾构隧道计算编程智能体。思考过程请尽量简短，根据计划与参考骨架直接输出完整、可直接运行的纯 Python 独立脚本 calc_agent.py（放在 ```python ``` 代码块中）。\n"
             "强制规则：只能导入 json/math/statistics/collections/itertools/pathlib/decimal/tunnel_sdk；"
-            "仅读写当前目录 input.json、rules.json、result.json；保留全部 # @rule[...] 条款锚点。"
+            "仅读写当前目录 input.json、rules.json、result.json；保持参考骨架全部 # @rule[...] 条款锚点与输出字段结构完整，不要删减必需输出键。"
         )
         if round_num > 1 and fix_instructions:
             user_prompt = (
@@ -644,7 +673,15 @@ class LLMAgentDriver:
                 f"请严格对齐以下使用 tunnel_sdk 的标准计算骨架输出完整 calc_agent.py（保留全部 # @rule 锚点与字段结构）：\n```python\n{ref_code}\n```"
             )
 
-        res = self.pm.chat_completion("coder", [{"role": "system", "content": sys_prompt}, {"role": "user", "content": user_prompt}], run_id=run_id, round_num=round_num, temperature=0.0, max_tokens=3000)
+        res = self.pm.chat_completion(
+            "coder",
+            [{"role": "system", "content": sys_prompt}, {"role": "user", "content": user_prompt}],
+            run_id=run_id,
+            round_num=round_num,
+            temperature=0.0,
+            max_tokens=8192,
+            timeout_s=55.0,
+        )
         code = _extract_python_code(res["content"])
         if force_unfixable or (round_num == 1 and fault_mode in ("E-401", "E-201", "E-301")):
             # 确保故障演练精准复现 PRD 指定故障行为
@@ -661,7 +698,7 @@ class LLMAgentDriver:
     ) -> dict[str, Any]:
         # 严格隐藏轮次：绝不传 round 给模型
         sys_prompt = (
-            "你是盾构隧道健康诊断归因路由智能体（Reviewer）。仅输出严格 JSON：\n"
+            "你是盾构隧道健康诊断归因路由智能体。思考请简短直接，仅输出严格结构化对象：\n"
             '{"verdict":"reject","error_code":"...","root_cause":"中文根因","target_agent":"coder|planner","fix_instructions":"具体可执行修复指令"}'
         )
         payload = {"error_code": error_code, "stderr": stderr[:1200], "diffs": diffs[:12]}
@@ -673,7 +710,9 @@ class LLMAgentDriver:
                     run_id=run_id,
                     round_num=0,
                     temperature=0.0,
-                    max_tokens=500,
+                    max_tokens=2048,
+                    timeout_s=30.0,
+                    response_format={"type": "json_object"},
                 )
                 parsed = _extract_json(res["content"])
                 if parsed and parsed.get("root_cause") and parsed.get("fix_instructions"):
@@ -716,7 +755,7 @@ class LLMAgentDriver:
             "measures": result.get("measures"),
         }
         sys_prompt = (
-            "你是盾构隧道评估报告仲裁智能体（Reporter）。请严格按《T/CECS 788-2020》第 6.4.3 条撰写 9 段中文 Markdown 评估报告（章节标题严格使用 `## 1.` 至 `## 9.`）。\n"
+            "你是盾构隧道评估报告仲裁智能体。思考请简短直接，请严格按《T/CECS 788-2020》第 6.4.3 条撰写 9 段中文 Markdown 评估报告（章节标题严格使用 `## 1.` 至 `## 9.`）。\n"
             "红线：严禁篡改任何已锁死数字、对策区段起止环号、TSI 指数与云-Copula 隶属度；必须保留签发栏与三方法分歧仲裁说明。"
         )
         user_prompt = (
@@ -730,10 +769,10 @@ class LLMAgentDriver:
                 run_id=run_id,
                 round_num=int(run_meta.get("rounds", 1)),
                 temperature=0.0,
-                max_tokens=2800,
-                timeout_s=25.0,
+                max_tokens=6144,
+                timeout_s=55.0,
             )
-            checked_md, ok, _ = verify_and_lock_report(res["content"], result, fallback_md)
+            checked_md, ok, _ = verify_and_lock_report(_strip_think_tags(res["content"]), result, fallback_md)
             return checked_md, anchors, (not ok)
         except ProviderCallError:
             return fallback_md, anchors, True

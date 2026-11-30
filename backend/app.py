@@ -491,7 +491,7 @@ def create_app(
                     return FileResponse(cand)
             index_fp = WEB_DIST_DIR / "index.html"
             if index_fp.is_file():
-                return FileResponse(index_fp)
+                return FileResponse(index_fp, headers={"Cache-Control": "no-cache, must-revalidate"})
         return JSONResponse({"status": "ready", "message": "后端服务运行中，前端静态资源待构建"})
 
     return app
