@@ -41,10 +41,10 @@ export const VerificationDialog: React.FC<VerificationDialogProps> = ({ open, on
       aria-labelledby="verification-dialog-title"
     >
       <div className="p-6 sm:p-7">
-        <div className="flex items-start justify-between gap-4 border-b border-[#DCE3EE] pb-4">
+        <div className="flex items-start justify-between gap-4 border-b border-[#E2E8F0] pb-4">
           <div className="flex items-center gap-2.5">
             <ShieldCheck className="h-5 w-5 shrink-0 text-[#2563EB]" aria-hidden="true" />
-            <h2 id="verification-dialog-title" className="text-[20px] font-bold text-[#0E1726]">
+            <h2 id="verification-dialog-title" className="text-[20px] font-bold text-[#0F172A]">
               脱机复算与工程签核清单
             </h2>
           </div>
@@ -52,14 +52,14 @@ export const VerificationDialog: React.FC<VerificationDialogProps> = ({ open, on
             type="button"
             onClick={onClose}
             aria-label="关闭脱机验证清单"
-            className="tc-btn inline-flex h-10 w-10 items-center justify-center rounded-[8px] border border-[#DCE3EE] bg-white text-[#475569] hover:bg-[#EEF3F9] hover:text-[#0E1726]"
+            className="tc-btn inline-flex h-11 w-11 items-center justify-center rounded-[8px] border border-[#E2E8F0] bg-white text-[#475569] hover:bg-[#F8FAFC] hover:text-[#0F172A]"
           >
             <X className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
 
         <p className="mt-4 text-[15px] leading-relaxed text-[#475569]">
-          每一次通过独立验算的诊断任务，工作台都会生成一份脱离平台即可独立复算的归档包，供地铁运维审核与答辩评审现场核验。
+          每一次通过独立验算的诊断任务，工作台都会生成一份脱离平台即可独立复算的归档包，供地铁运维审核与科研评审现场核验。
         </p>
 
         <ul className="mt-5 space-y-3">
@@ -79,35 +79,35 @@ export const VerificationDialog: React.FC<VerificationDialogProps> = ({ open, on
           ].map((item) => (
             <li
               key={item.title}
-              className="flex items-start gap-3 rounded-[10px] border border-[#DCE3EE] bg-[#F4F7FB] p-3.5"
+              className="flex items-start gap-3 rounded-[12px] border border-[#E2E8F0] bg-[#F5F7FA] p-3.5"
             >
               <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-[#047857]" aria-hidden="true" />
               <div>
-                <p className="text-[15px] font-semibold text-[#0E1726]">{item.title}</p>
+                <p className="text-[15px] font-semibold text-[#0F172A]">{item.title}</p>
                 <p className="mt-1 text-[13px] leading-relaxed text-[#475569]">{item.desc}</p>
               </div>
             </li>
           ))}
         </ul>
 
-        <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-[#DCE3EE] pt-4">
+        <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-[#E2E8F0] pt-4">
           <div className="flex items-center gap-2 text-[13px] text-[#526075]">
             <FileArchive className="h-4 w-4 shrink-0 text-[#2563EB]" aria-hidden="true" />
-            <span>可在工作台「评估报告」页一键导出脱机验证包</span>
+            <span>点击右侧按钮将直达 81 环「评估报告」页下载脱机包</span>
           </div>
           <div className="flex items-center gap-2.5">
             <button
               type="button"
               onClick={onClose}
-              className="tc-btn min-h-[42px] rounded-[8px] border border-[#DCE3EE] bg-white px-4 py-2 text-[14px] font-medium text-[#0E1726] hover:bg-[#EEF3F9]"
+              className="tc-btn min-h-[44px] rounded-[8px] border border-[#CBD5E1] bg-white px-4 py-2 text-[14px] font-medium text-[#0F172A] hover:bg-[#F8FAFC]"
             >
               关闭窗口
             </button>
             <a
-              href="/"
-              className="tc-btn inline-flex min-h-[42px] items-center justify-center rounded-[8px] bg-[#2563EB] px-4 py-2 text-[14px] font-semibold text-white hover:bg-[#1D4ED8]"
+              href="/?preset=case1_cecs81&tab=report"
+              className="tc-btn inline-flex min-h-[44px] items-center justify-center rounded-[8px] bg-[#2563EB] px-4 py-2 text-[14px] font-semibold text-white hover:bg-[#1D4ED8]"
             >
-              立即进入工作台
+              直达报告页下载验证包
             </a>
           </div>
         </div>

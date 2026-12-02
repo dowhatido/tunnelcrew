@@ -21,48 +21,23 @@ export const RevealSection: React.FC<RevealSectionProps> = ({ id, className = ''
       return;
     }
 
-    const checkVisibleNow = () => {
-      const rect = node.getBoundingClientRect();
-      if (rect.top <= window.innerHeight + 260) {
-        setRevealed(true);
-        return true;
-      }
-      return false;
-    };
-
-    if (checkVisibleNow()) return;
-
+    // 仅依赖 IntersectionObserver，避免每个实例挂载全局 window scroll 导致强制同步布局
     const observer = new IntersectionObserver(
       (entries) => {
         for (const entry of entries) {
-          if (entry.isIntersecting || entry.boundingClientRect.top <= window.innerHeight + 260) {
+          if (entry.isIntersecting || entry.boundingClientRect.top <= window.innerHeight + 220) {
             setRevealed(true);
             observer.disconnect();
             break;
           }
         }
       },
-      { rootMargin: '260px 0px 260px 0px', threshold: 0 }
+      { rootMargin: '220px 0px 220px 0px', threshold: 0 }
     );
 
     observer.observe(node);
-    const onScroll = () => {
-      if (checkVisibleNow()) {
-        observer.disconnect();
-        window.removeEventListener('scroll', onScroll);
-      }
-    };
-    window.addEventListener('scroll', onScroll, { passive: true });
-
-    // Safety net: never leave any section permanently hidden after navigation/resize
-    const safetyTimer = window.setTimeout(() => {
-      checkVisibleNow();
-    }, 800);
-
     return () => {
-      window.clearTimeout(safetyTimer);
       observer.disconnect();
-      window.removeEventListener('scroll', onScroll);
     };
   }, [revealed]);
 

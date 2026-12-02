@@ -66,18 +66,27 @@ function createSegmentArcGeometry(
 
 interface HeroTunnel3DProps {
   activePreset: HeroPreset;
+  resetNonce: number;
   onSelectPreset: (preset: HeroPreset) => void;
+  onResetView: () => void;
 }
 
-export const HeroTunnel3D: React.FC<HeroTunnel3DProps> = ({ activePreset, onSelectPreset }) => {
+export const HeroTunnel3D: React.FC<HeroTunnel3DProps> = ({
+  activePreset,
+  resetNonce,
+  onSelectPreset,
+  onResetView,
+}) => {
   const stageShellRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const scanRingTextRef = useRef<HTMLSpanElement | null>(null);
+  const lastRingRef = useRef<number>(122);
+
   const [webglFailed, setWebglFailed] = useState(false);
   const [scanPaused, setScanPaused] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   });
-  const [liveScanRing, setLiveScanRing] = useState<number>(122);
 
   const scanPausedRef = useRef<boolean>(scanPaused);
   scanPausedRef.current = scanPaused;
@@ -97,7 +106,7 @@ export const HeroTunnel3D: React.FC<HeroTunnel3DProps> = ({ activePreset, onSele
   const highlightRingRef = useRef<number | null>(activePreset.highlightRing);
   const requestOneRenderRef = useRef<(() => void) | null>(null);
 
-  // Sync camera target smoothly whenever preset changes
+  // Sync camera target smoothly whenever preset OR resetNonce changes（修复默认态重置视角死按钮 Bug）
   useEffect(() => {
     highlightRingRef.current = activePreset.highlightRing;
     const nextPos = new THREE.Vector3(...activePreset.cameraPos);
@@ -125,7 +134,17 @@ export const HeroTunnel3D: React.FC<HeroTunnel3DProps> = ({ activePreset, onSele
       fromTarget: currentLookAtRef.current.clone(),
     };
     requestOneRenderRef.current?.();
-  }, [activePreset]);
+  }, [activePreset, resetNonce]);
+
+  // 暂停/恢复时同步更新真实停靠环号，严禁硬编码撒谎第 122 环
+  useEffect(() => {
+    if (scanRingTextRef.current) {
+      scanRingTextRef.current.textContent = scanPaused
+        ? `扫描已暂停 · 第 ${lastRingRef.current} 环`
+        : `实时激光扫描 · 第 ${lastRingRef.current} 环`;
+    }
+    requestOneRenderRef.current?.();
+  }, [scanPaused]);
 
   useEffect(() => {
     const shell = stageShellRef.current;
@@ -147,7 +166,7 @@ export const HeroTunnel3D: React.FC<HeroTunnel3DProps> = ({ activePreset, onSele
 
     const getSize = () => ({
       width: Math.max(shell.clientWidth || 640, 280),
-      height: Math.max(shell.clientHeight || 420, 320),
+      height: Math.max(shell.clientHeight || 400, 300),
     });
 
     const initial = getSize();
@@ -180,7 +199,7 @@ export const HeroTunnel3D: React.FC<HeroTunnel3DProps> = ({ activePreset, onSele
     const zHalf = zSpan / 2;
     const ringToZ = (ringId: number) => zHalf - (ringId - RING_START) * RING_PITCH;
 
-    // 1. Cutaway staggered shield segments (InstancedMesh)
+    // 1. Cutaway staggered shield segments
     const segStep = (Math.PI * 2) / SEG_COUNT;
     const segGeo = createSegmentArcGeometry(R_IN, R_OUT, RING_PITCH, 0, segStep);
     const segMat = new THREE.MeshStandardMaterial({
@@ -191,7 +210,7 @@ export const HeroTunnel3D: React.FC<HeroTunnel3DProps> = ({ activePreset, onSele
       opacity: 0.64,
     });
 
-    const visibleSegsPerRing = 4; // open cutaway facing camera
+    const visibleSegsPerRing = 4;
     const instanced = new THREE.InstancedMesh(segGeo, segMat, RING_COUNT * visibleSegsPerRing);
     const dummy = new THREE.Object3D();
     const color = new THREE.Color();
@@ -207,7 +226,6 @@ export const HeroTunnel3D: React.FC<HeroTunnel3DProps> = ({ activePreset, onSele
       for (let s = 0; s < SEG_COUNT; s++) {
         const angle = s * segStep + stagger;
         const normAngle = ((angle % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
-        // Keep back, crown and invert visible while cutting away near right wall for X-ray clarity
         if (normAngle > 5.45 || normAngle < 0.72) continue;
         if (idx >= RING_COUNT * visibleSegsPerRing) break;
 
@@ -306,7 +324,7 @@ export const HeroTunnel3D: React.FC<HeroTunnel3DProps> = ({ activePreset, onSele
     scanRing.position.set(0, 0, scanZ);
     tunnelGroup.add(scanRing);
 
-    // 5. Ring highlight marker (for Ring 112 / Ring 152 presets)
+    // 5. Ring highlight marker
     const beaconGeo = new THREE.TorusGeometry(R_OUT + 0.12, 0.06, 12, 64);
     const beaconMat = new THREE.MeshBasicMaterial({
       color: 0xf59e0b,
@@ -317,7 +335,7 @@ export const HeroTunnel3D: React.FC<HeroTunnel3DProps> = ({ activePreset, onSele
     beaconRing.visible = false;
     tunnelGroup.add(beaconRing);
 
-    // Pointer drag orbit (lightweight, pointer-capture safe)
+    // Pointer drag orbit
     let isDragging = false;
     let lastX = 0;
     let lastY = 0;
@@ -353,7 +371,7 @@ export const HeroTunnel3D: React.FC<HeroTunnel3DProps> = ({ activePreset, onSele
       try {
         canvas.releasePointerCapture(e.pointerId);
       } catch {
-        // ignore if capture already released
+        // ignore
       }
     };
 
@@ -362,7 +380,6 @@ export const HeroTunnel3D: React.FC<HeroTunnel3DProps> = ({ activePreset, onSele
     canvas.addEventListener('pointerup', onPointerUp);
     canvas.addEventListener('pointercancel', onPointerUp);
 
-    // ResizeObserver for crisp viewport dimensions
     const resizeObserver = new ResizeObserver(() => {
       const { width, height } = getSize();
       camera.aspect = width / height;
@@ -375,7 +392,6 @@ export const HeroTunnel3D: React.FC<HeroTunnel3DProps> = ({ activePreset, onSele
     let rafId = 0;
     let isOffscreen = false;
     let lastFrameTime = performance.now();
-    let lastReportedRing = 122;
 
     const easeInOut = (t: number) =>
       t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
@@ -384,7 +400,6 @@ export const HeroTunnel3D: React.FC<HeroTunnel3DProps> = ({ activePreset, onSele
       const dt = Math.min((now - lastFrameTime) / 1000, 0.05);
       lastFrameTime = now;
 
-      // Smooth preset camera transition
       const tr = camTransitionRef.current;
       if (tr && tr.active) {
         const progress = Math.min(1, (now - tr.startTime) / tr.duration);
@@ -396,7 +411,6 @@ export const HeroTunnel3D: React.FC<HeroTunnel3DProps> = ({ activePreset, onSele
         }
       }
 
-      // Highlight beacon ring
       const hl = highlightRingRef.current;
       if (hl !== null) {
         beaconRing.visible = true;
@@ -406,7 +420,6 @@ export const HeroTunnel3D: React.FC<HeroTunnel3DProps> = ({ activePreset, onSele
         beaconRing.visible = false;
       }
 
-      // Laser scan ring progression when active
       if (!scanPausedRef.current) {
         scanZ -= 8.5 * dt;
         if (scanZ < -zHalf) {
@@ -417,9 +430,12 @@ export const HeroTunnel3D: React.FC<HeroTunnel3DProps> = ({ activePreset, onSele
           180,
           Math.max(100, Math.round(RING_START + (zHalf - scanZ) / RING_PITCH))
         );
-        if (currentRing !== lastReportedRing) {
-          lastReportedRing = currentRing;
-          setLiveScanRing(currentRing);
+        // 直接写 DOM ref.textContent，告别每秒 7.6 次 React 全组件重渲染
+        if (currentRing !== lastRingRef.current) {
+          lastRingRef.current = currentRing;
+          if (scanRingTextRef.current) {
+            scanRingTextRef.current.textContent = `实时激光扫描 · 第 ${currentRing} 环`;
+          }
         }
       }
 
@@ -429,7 +445,7 @@ export const HeroTunnel3D: React.FC<HeroTunnel3DProps> = ({ activePreset, onSele
     };
 
     const tick = (now: number) => {
-      if (isOffscreen) {
+      if (isOffscreen || document.hidden) {
         rafId = 0;
         return;
       }
@@ -443,7 +459,7 @@ export const HeroTunnel3D: React.FC<HeroTunnel3DProps> = ({ activePreset, onSele
     };
 
     const startLoop = () => {
-      if (isOffscreen) return;
+      if (isOffscreen || document.hidden) return;
       lastFrameTime = performance.now();
       if (!rafId) {
         rafId = window.requestAnimationFrame(tick);
@@ -458,24 +474,28 @@ export const HeroTunnel3D: React.FC<HeroTunnel3DProps> = ({ activePreset, onSele
     };
 
     requestOneRenderRef.current = () => {
-      if (isOffscreen) return;
+      if (isOffscreen || document.hidden) return;
       renderFrame(performance.now());
       startLoop();
     };
 
-    // Pause WebGL when off-screen (modern-web-guidance: efficient-background-processing)
-    const supportsContentVisibility = 'contentVisibility' in document.documentElement.style;
+    // 双保险离屏节能：IntersectionObserver + contentvisibilityautostatechange + document.visibilitychange
     const onContentVisChange = (event: Event) => {
       const skipped = Boolean((event as Event & { skipped?: boolean }).skipped);
       isOffscreen = skipped;
       if (skipped) stopLoop();
       else startLoop();
     };
+    const onDocVisChange = () => {
+      if (document.hidden) stopLoop();
+      else startLoop();
+    };
+
+    shell.addEventListener('contentvisibilityautostatechange', onContentVisChange);
+    document.addEventListener('visibilitychange', onDocVisChange);
 
     let ioFallback: IntersectionObserver | null = null;
-    if (supportsContentVisibility) {
-      shell.addEventListener('contentvisibilityautostatechange', onContentVisChange);
-    } else if (typeof IntersectionObserver !== 'undefined') {
+    if (typeof IntersectionObserver !== 'undefined') {
       ioFallback = new IntersectionObserver(
         (entries) => {
           for (const entry of entries) {
@@ -484,12 +504,11 @@ export const HeroTunnel3D: React.FC<HeroTunnel3DProps> = ({ activePreset, onSele
             else startLoop();
           }
         },
-        { rootMargin: '200px' }
+        { rootMargin: '180px' }
       );
       ioFallback.observe(shell);
     }
 
-    // Initial render
     renderFrame(performance.now());
     if (!scanPausedRef.current) {
       startLoop();
@@ -498,9 +517,8 @@ export const HeroTunnel3D: React.FC<HeroTunnel3DProps> = ({ activePreset, onSele
     return () => {
       stopLoop();
       resizeObserver.disconnect();
-      if (supportsContentVisibility) {
-        shell.removeEventListener('contentvisibilityautostatechange', onContentVisChange);
-      }
+      shell.removeEventListener('contentvisibilityautostatechange', onContentVisChange);
+      document.removeEventListener('visibilitychange', onDocVisChange);
       ioFallback?.disconnect();
       canvas.removeEventListener('pointerdown', onPointerDown);
       canvas.removeEventListener('pointermove', onPointerMove);
@@ -522,27 +540,29 @@ export const HeroTunnel3D: React.FC<HeroTunnel3DProps> = ({ activePreset, onSele
     };
   }, []);
 
-  // Resume or pause loop when toggle changes
-  useEffect(() => {
-    requestOneRenderRef.current?.();
-  }, [scanPaused]);
-
   const badgeToneClasses =
     activePreset.gradeTone === 'red'
       ? 'border-[#DC2626]/40 bg-[#DC2626]/15 text-[#FCA5A5]'
       : activePreset.gradeTone === 'amber'
-      ? 'border-[#F59E0B]/40 bg-[#F59E0B]/15 text-[#FCD34D]'
-      : 'border-[#3B82F6]/40 bg-[#3B82F6]/15 text-[#93C5FD]';
+        ? 'border-[#F59E0B]/40 bg-[#F59E0B]/15 text-[#FCD34D]'
+        : 'border-[#3B82F6]/40 bg-[#3B82F6]/15 text-[#93C5FD]';
 
   return (
-    <div className="overflow-hidden rounded-[14px] border border-[#243248] bg-[#131B29] text-[#F1F5F9] shadow-[0_22px_54px_-24px_rgba(14,23,38,0.48)]">
+    <div className="overflow-hidden rounded-[14px] border border-[#243248] bg-[#131B29] text-[#F1F5F9] shadow-[0_22px_54px_-24px_rgba(15,23,42,0.48)]">
       {/* Top optical instrument bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 px-4 py-3 sm:px-5">
+      <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-white/10 px-4 py-2.5 sm:px-5">
         <div className="flex flex-wrap items-center gap-2.5">
-          <span className="font-mono text-[13px] font-semibold tracking-tight text-[#E2E8F0] tabular-nums">
-            {scanPaused ? '扫描已暂停 · 第 122 环基准' : `实时激光扫描 · 第 ${liveScanRing} 环`}
+          <span
+            ref={scanRingTextRef}
+            className="font-mono text-[13px] font-semibold tracking-tight text-[#E2E8F0] tabular-nums"
+          >
+            {scanPaused
+              ? `扫描已暂停 · 第 ${lastRingRef.current} 环`
+              : `实时激光扫描 · 第 ${lastRingRef.current} 环`}
           </span>
-          <span className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[13px] font-medium ${badgeToneClasses}`}>
+          <span
+            className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[13px] font-medium ${badgeToneClasses}`}
+          >
             {activePreset.gradeLabel}
           </span>
         </div>
@@ -551,7 +571,7 @@ export const HeroTunnel3D: React.FC<HeroTunnel3DProps> = ({ activePreset, onSele
           <button
             type="button"
             onClick={() => setScanPaused((prev) => !prev)}
-            className="tc-btn inline-flex min-h-[36px] items-center gap-1.5 rounded-[8px] border border-white/15 bg-white/5 px-3 py-1.5 text-[13px] font-medium text-[#E2E8F0] hover:bg-white/10"
+            className="tc-btn inline-flex min-h-[44px] items-center gap-1.5 rounded-[8px] border border-white/15 bg-white/5 px-3 py-1.5 text-[13px] font-medium text-[#E2E8F0] hover:bg-white/10 sm:min-h-[36px]"
           >
             {scanPaused ? (
               <>
@@ -567,8 +587,8 @@ export const HeroTunnel3D: React.FC<HeroTunnel3DProps> = ({ activePreset, onSele
           </button>
           <button
             type="button"
-            onClick={() => onSelectPreset(HERO_PRESETS[0])}
-            className="tc-btn inline-flex min-h-[36px] items-center gap-1.5 rounded-[8px] border border-white/15 bg-white/5 px-3 py-1.5 text-[13px] font-medium text-[#CBD5E1] hover:bg-white/10 hover:text-white"
+            onClick={onResetView}
+            className="tc-btn inline-flex min-h-[44px] items-center gap-1.5 rounded-[8px] border border-white/15 bg-white/5 px-3 py-1.5 text-[13px] font-medium text-[#CBD5E1] hover:bg-white/10 hover:text-white sm:min-h-[36px]"
             aria-label="重置三维视角"
           >
             <RotateCcw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
@@ -581,12 +601,12 @@ export const HeroTunnel3D: React.FC<HeroTunnel3DProps> = ({ activePreset, onSele
       <div
         ref={stageShellRef}
         id="hero-tunnel-stage"
-        className="optical-stage-shell relative h-[320px] w-full sm:h-[400px] lg:h-[430px]"
+        className="optical-stage-shell relative h-[300px] w-full sm:h-[360px] lg:h-[370px] xl:h-[410px]"
       >
         {!webglFailed ? (
           <canvas
             ref={canvasRef}
-            className="block h-full w-full cursor-grab active:cursor-grabbing"
+            className="block h-full w-full touch-none cursor-grab active:cursor-grabbing"
             aria-label="TunnelCrew 三维盾构隧道激光点云交互视口，可拖拽旋转观察第 100 至 180 环管片状态"
           />
         ) : (
@@ -609,11 +629,11 @@ export const HeroTunnel3D: React.FC<HeroTunnel3DProps> = ({ activePreset, onSele
           </div>
         )}
 
-        {/* Bottom-left subtle legend (never overlaps center tunnel) */}
-        <div className="pointer-events-none absolute bottom-3 left-3 flex flex-wrap items-center gap-3 rounded-[8px] border border-white/10 bg-[#0E1726]/85 px-3 py-1.5 text-[13px] text-[#CBD5E1]">
+        {/* Bottom-left subtle legend */}
+        <div className="pointer-events-none absolute bottom-3 left-3 right-3 flex w-fit max-w-[calc(100%-24px)] flex-wrap items-center gap-3 rounded-[8px] border border-white/10 bg-[#0F172A]/85 px-3 py-1.5 text-[13px] text-[#CBD5E1]">
           <span className="inline-flex items-center gap-1.5">
             <span className="h-2.5 w-2.5 rounded-full bg-[#EF4444]" aria-hidden="true" />
-            <span>5 级大修段 (110 至 160 环)</span>
+            <span>5 级大修段（110 至 160 环）</span>
           </span>
           <span className="inline-flex items-center gap-1.5">
             <span className="h-2.5 w-2.5 rounded-full bg-[#5DA0E6]" aria-hidden="true" />
@@ -623,7 +643,7 @@ export const HeroTunnel3D: React.FC<HeroTunnel3DProps> = ({ activePreset, onSele
       </div>
 
       {/* Interactive preset switcher & real telemetry readout */}
-      <div className="border-t border-white/10 bg-[#0E1522] px-4 py-4 sm:px-5">
+      <div className="border-t border-white/10 bg-[#0E1522] px-4 py-3.5 sm:px-5">
         <div className="flex flex-wrap items-center gap-2" role="tablist" aria-label="三维视口预设视角">
           {HERO_PRESETS.map((preset) => {
             const active = preset.id === activePreset.id;
@@ -634,7 +654,7 @@ export const HeroTunnel3D: React.FC<HeroTunnel3DProps> = ({ activePreset, onSele
                 role="tab"
                 aria-selected={active}
                 onClick={() => onSelectPreset(preset)}
-                className={`tc-btn min-h-[38px] rounded-[8px] border px-3.5 py-1.5 text-[14px] font-medium ${
+                className={`tc-btn min-h-[44px] rounded-[8px] border px-3.5 py-1.5 text-[14px] font-medium sm:min-h-[36px] ${
                   active
                     ? 'border-[#2563EB] bg-[#2563EB] text-white'
                     : 'border-white/15 bg-white/5 text-[#CBD5E1] hover:bg-white/10 hover:text-white'
@@ -646,7 +666,7 @@ export const HeroTunnel3D: React.FC<HeroTunnel3DProps> = ({ activePreset, onSele
           })}
         </div>
 
-        <div key={activePreset.id} className="panel-swap mt-3.5 flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
+        <div className="panel-swap mt-3 flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
           <div className="max-w-[460px]">
             <p className="text-[15px] font-semibold text-white">{activePreset.ringTitle}</p>
             <p className="mt-1 text-[13px] leading-relaxed text-[#CBD5E1]">{activePreset.summary}</p>

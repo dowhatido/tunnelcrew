@@ -23,8 +23,11 @@
   --grade-4: #C2410C;
   --grade-5: #DC2626;
   --ease-out-ui: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-fast: cubic-bezier(0.2, 0, 0, 1);
   --dur-fast: 140ms;
   --dur-normal: 220ms;
+  /* MOTION.md v4.0：条形/进度类动画专用时长 */
+  --dur-bar: 320ms;
 }
 
 [hidden] {
@@ -41,10 +44,15 @@ body,
   font-size: 15px;
   line-height: 1.55;
   line-break: strict;
+  -webkit-tap-highlight-color: transparent;
 }
 
 .mono {
   font-family: ui-monospace, 'SFMono-Regular', Menlo, Monaco, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
   font-variant-numeric: tabular-nums;
 }
 
@@ -54,6 +62,14 @@ select,
 textarea,
 a {
   font-family: inherit;
+  touch-action: manipulation;
+}
+
+button,
+[role='tab'],
+[role='slider'] {
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 button:focus-visible,
@@ -68,7 +84,7 @@ textarea:focus-visible,
 }
 
 .press-btn {
-  transition: transform var(--dur-fast) var(--ease-out-ui),
+  transition: transform var(--dur-fast) var(--ease-fast),
     background-color var(--dur-fast) ease,
     border-color var(--dur-fast) ease,
     color var(--dur-fast) ease;
@@ -78,8 +94,26 @@ textarea:focus-visible,
   transform: scale(0.98);
 }
 
-/* 原生弹窗 */
-dialog.tc-dialog {
+/* 主页面切换轻量淡入（遵循 MOTION.md 140ms opacity，无大幅位移） */
+@keyframes pageFadeIn {
+  from {
+    opacity: 0.01;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.tc-page-in {
+  animation: pageFadeIn var(--dur-fast) var(--ease-out-ui) both;
+}
+
+/* 原生弹窗：未打开时严格 display: none，绝不占位或拦截事件 */
+dialog.tc-dialog:not([open]) {
+  display: none !important;
+}
+
+dialog.tc-dialog[open] {
   margin: auto;
   padding: 0;
   border: 1px solid var(--border-line);
@@ -87,20 +121,22 @@ dialog.tc-dialog {
   background: var(--surface);
   color: var(--ink-primary);
   box-shadow: 0 24px 64px rgba(15, 23, 42, 0.18), 0 4px 16px rgba(15, 23, 42, 0.08);
-  max-height: calc(100dvh - 48px);
-  width: min(94vw, 880px);
+  max-height: calc(100dvh - 40px);
+  width: calc(100% - 32px);
   overflow: hidden;
   display: flex;
   flex-direction: column;
-  opacity: 0;
-  transform: translateY(8px) scale(0.985);
+  opacity: 1;
+  transform: translateY(0) scale(1);
   transition: opacity var(--dur-normal) var(--ease-out-ui),
     transform var(--dur-normal) var(--ease-out-ui);
 }
 
-dialog.tc-dialog[open] {
-  opacity: 1;
-  transform: translateY(0) scale(1);
+@starting-style {
+  dialog.tc-dialog[open] {
+    opacity: 0;
+    transform: translateY(8px) scale(0.985);
+  }
 }
 
 dialog.tc-dialog.closing {
@@ -113,7 +149,7 @@ dialog.tc-dialog::backdrop {
   backdrop-filter: blur(4px);
 }
 
-/* OpenCV 3D 标框层（在深石板 3D 视口内清晰高亮，不遮挡画布缩放与拖拽） */
+/* OpenCV 3D 标框层（与 TunnelCanvas3D.tsx data-severity 属性精确绑定） */
 #webgl-canvas {
   touch-action: none;
   user-select: none;
@@ -139,41 +175,161 @@ dialog.tc-dialog::backdrop {
   pointer-events: auto;
   cursor: pointer;
   border-radius: 4px;
-  will-change: transform;
+  border: 1.5px solid rgba(148, 163, 184, 0.72);
+  background: rgba(15, 23, 42, 0.18);
+  transition: border-color 140ms ease, background-color 140ms ease, box-shadow 140ms ease;
 }
 
 #opencv-hud-layer[data-dragging="true"] .cv-box {
   pointer-events: none;
 }
 
-.cv-box-critical {
-  border: 1.5px solid rgba(248, 113, 113, 0.92);
-  background: rgba(220, 38, 38, 0.14);
+.cv-box[data-severity="critical"] {
+  border-color: rgba(248, 113, 113, 0.94);
+  background: rgba(220, 38, 38, 0.16);
 }
 
-.cv-box-amber {
-  border: 1.5px solid rgba(251, 191, 36, 0.92);
+.cv-box[data-severity="amber"] {
+  border-color: rgba(251, 191, 36, 0.94);
   background: rgba(217, 119, 6, 0.16);
 }
 
-.cv-box-anomaly {
-  border: 1.5px dashed rgba(251, 146, 60, 0.95);
-  background: rgba(234, 88, 12, 0.16);
+.cv-box[data-severity="anomaly"] {
+  border-style: dashed;
+  border-color: rgba(251, 146, 60, 0.96);
+  background: rgba(234, 88, 12, 0.18);
+}
+
+.cv-box[data-selected="true"] {
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.92), 0 0 0 4px rgba(37, 99, 235, 0.65);
+}
+
+.cv-corner {
+  position: absolute;
+  width: 7px;
+  height: 7px;
+  border-color: currentColor;
+  pointer-events: none;
+}
+
+.cv-box[data-severity="critical"] .cv-corner {
+  color: #FCA5A5;
+}
+
+.cv-box[data-severity="amber"] .cv-corner {
+  color: #FDE68A;
+}
+
+.cv-box[data-severity="anomaly"] .cv-corner {
+  color: #FDBA74;
+}
+
+.cv-corner.tl {
+  top: -1px;
+  left: -1px;
+  border-top: 2px solid currentColor;
+  border-left: 2px solid currentColor;
+}
+
+.cv-corner.tr {
+  top: -1px;
+  right: -1px;
+  border-top: 2px solid currentColor;
+  border-right: 2px solid currentColor;
+}
+
+.cv-corner.bl {
+  bottom: -1px;
+  left: -1px;
+  border-bottom: 2px solid currentColor;
+  border-left: 2px solid currentColor;
+}
+
+.cv-corner.br {
+  bottom: -1px;
+  right: -1px;
+  border-bottom: 2px solid currentColor;
+  border-right: 2px solid currentColor;
+}
+
+.cv-cross {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 8px;
+  height: 8px;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  opacity: 0.72;
+}
+
+.cv-cross::before,
+.cv-cross::after {
+  content: '';
+  position: absolute;
+  background: rgba(248, 250, 252, 0.85);
+}
+
+.cv-cross::before {
+  top: 3.5px;
+  left: 0;
+  width: 8px;
+  height: 1px;
+}
+
+.cv-cross::after {
+  top: 0;
+  left: 3.5px;
+  width: 1px;
+  height: 8px;
 }
 
 .cv-tag {
   position: absolute;
-  bottom: calc(100% + 4px);
+  bottom: calc(100% + 5px);
   left: -1px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   white-space: nowrap;
   padding: 2px 8px;
-  border-radius: 4px;
+  border-radius: 5px;
   background: rgba(19, 27, 41, 0.94);
-  border: 1px solid rgba(255, 255, 255, 0.18);
+  border: 1px solid rgba(255, 255, 255, 0.2);
   color: #F8FAFC;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
   line-height: 1.35;
+}
+
+.cv-tag-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background: #60A5FA;
+  flex-shrink: 0;
+}
+
+.cv-box[data-severity="critical"] .cv-tag-dot {
+  background: #F87171;
+}
+
+.cv-box[data-severity="amber"] .cv-tag-dot {
+  background: #FBBF24;
+}
+
+.cv-box[data-severity="anomaly"] .cv-tag-dot {
+  background: #FB923C;
+}
+
+.cv-tag-name {
+  color: #F8FAFC;
+}
+
+.cv-tag-meta {
+  color: #93C5FD;
+  font-family: ui-monospace, 'SFMono-Regular', Menlo, Monaco, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
 }
 
 .cv-sub {
@@ -184,8 +340,9 @@ dialog.tc-dialog::backdrop {
   padding: 2px 7px;
   border-radius: 4px;
   background: rgba(19, 27, 41, 0.9);
+  border: 1px solid rgba(255, 255, 255, 0.12);
   color: #CBD5E1;
-  font-size: 12px;
+  font-size: 13px;
   line-height: 1.3;
 }
 
@@ -216,13 +373,31 @@ dialog.tc-dialog::backdrop {
   animation: pulseSoft 1.6s ease-in-out infinite;
 }
 
+/* 遵循 STANDARDS.md §一.7：减弱不是粗暴归零，关闭位移/缩放/脉冲，保留透明度与色彩过渡 */
 @media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
+  .pulse-dot,
+  .tc-page-in {
+    animation: none !important;
+  }
+
+  .press-btn:active:not(:disabled) {
+    transform: none !important;
+  }
+
+  dialog.tc-dialog[open],
+  dialog.tc-dialog.closing {
+    transform: none !important;
+    transition: opacity 120ms ease !important;
+  }
+
+  html {
     scroll-behavior: auto !important;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  dialog.tc-dialog::backdrop {
+    backdrop-filter: none;
+    background: rgba(15, 23, 42, 0.64);
   }
 }

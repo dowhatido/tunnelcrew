@@ -404,10 +404,13 @@ export const TunnelCanvas3D: React.FC<TunnelCanvas3DProps> = ({
   const onSelectCvBoxRef = useRef(onSelectCvBox);
   const onWebGLUnavailableRef = useRef(onWebGLUnavailable);
   const onWindowRangeChangeRef = useRef(onWindowRangeChange);
+  const visibleRef = useRef(visible);
+  const stageSizeRef = useRef({ w: 0, h: 0 });
   onSelectRingRef.current = onSelectRing;
   onSelectCvBoxRef.current = onSelectCvBox;
   onWebGLUnavailableRef.current = onWebGLUnavailable;
   onWindowRangeChangeRef.current = onWindowRangeChange;
+  visibleRef.current = visible;
 
   const { windowRings, startIdx } = useMemo(
     () => computeWindowRings(allRings, selectedRingId, prevWindowStartRef.current),
@@ -1070,6 +1073,7 @@ export const TunnelCanvas3D: React.FC<TunnelCanvas3DProps> = ({
         const w = container.clientWidth;
         const h = container.clientHeight;
         if (w < 10 || h < 10) return;
+        stageSizeRef.current = { w, h };
         camera.aspect = w / h;
         camera.updateProjectionMatrix();
         renderer.setSize(w, h, false);
@@ -1233,6 +1237,11 @@ export const TunnelCanvas3D: React.FC<TunnelCanvas3DProps> = ({
     };
 
     const handleTrackpadWheel = (ev: WheelEvent) => {
+      // 仅在双指捏合缩放（ctrlKey）或视口已通过点击/全屏激活交互时拦截滚轮，避免普通上下滚页面被 3D 视口劫持卡住
+      const isInteractive = ev.ctrlKey || canvas.dataset.wheelActive === 'true' || Boolean(canvas.closest('[role="dialog"]'));
+      if (!isInteractive) {
+        return;
+      }
       ev.preventDefault();
       ctx.orbitAnim = null;
 
@@ -1270,6 +1279,15 @@ export const TunnelCanvas3D: React.FC<TunnelCanvas3DProps> = ({
       const dy = THREE.MathUtils.clamp(ev.deltaY, -100, 100);
       applyPanDelta(-dx, -dy);
     };
+
+    const activateWheel = () => {
+      canvas.dataset.wheelActive = 'true';
+    };
+    const deactivateWheel = () => {
+      canvas.dataset.wheelActive = 'false';
+    };
+    canvas.addEventListener('pointerdown', activateWheel);
+    container.addEventListener('pointerleave', deactivateWheel);
 
     canvas.addEventListener('pointerdown', onPointerDown);
     canvas.addEventListener('pointermove', onPointerMove);
@@ -1310,6 +1328,11 @@ export const TunnelCanvas3D: React.FC<TunnelCanvas3DProps> = ({
 
     const animate = () => {
       rafId = requestAnimationFrame(animate);
+      // 离屏（二维模式）或标签页后台隐藏时跳过 WebGL 绘制与 DOM 更新，零 GPU 空转
+      if (!visibleRef.current || document.hidden) {
+        clock.getDelta();
+        return;
+      }
       const dt = Math.min(clock.getDelta(), 0.05);
       const now = performance.now();
 
@@ -1337,8 +1360,8 @@ export const TunnelCanvas3D: React.FC<TunnelCanvas3DProps> = ({
 
       // Project OpenCV 3D bounding boxes strictly inside parent Stage container dimensions
       if (ctx.showCvBoxes && ctx.viewMode !== 'unfold2d') {
-        const w = container.clientWidth;
-        const h = container.clientHeight;
+        const w = stageSizeRef.current.w || container.clientWidth;
+        const h = stageSizeRef.current.h || container.clientHeight;
         if (w < 60 || h < 60) return;
 
         const leftBound = 14;
@@ -1406,6 +1429,8 @@ export const TunnelCanvas3D: React.FC<TunnelCanvas3DProps> = ({
       cancelAnimationFrame(rafId);
       ro.disconnect();
       canvas.removeEventListener('pointerdown', onPointerDown);
+      canvas.removeEventListener('pointerdown', activateWheel);
+      container.removeEventListener('pointerleave', deactivateWheel);
       canvas.removeEventListener('pointermove', onPointerMove);
       canvas.removeEventListener('pointerup', onPointerUp);
       canvas.removeEventListener('pointercancel', onPointerUp);
@@ -1413,6 +1438,12 @@ export const TunnelCanvas3D: React.FC<TunnelCanvas3DProps> = ({
       canvas.removeEventListener('wheel', handleTrackpadWheel);
       hud.removeEventListener('wheel', handleTrackpadWheel);
       canvas.removeEventListener('click', onClick);
+      tunnelGroup.traverse((child) => {
+        if ((child as THREE.Mesh).geometry) (child as THREE.Mesh).geometry.dispose();
+        const mat = (child as THREE.Mesh).material;
+        if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
+        else if (mat) mat.dispose();
+      });
       controls.dispose();
       renderer.dispose();
       engineRef.current = null;

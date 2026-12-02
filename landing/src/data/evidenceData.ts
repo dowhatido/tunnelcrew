@@ -98,12 +98,12 @@ export const HERO_PRESETS: HeroPreset[] = [
   {
     id: 'overview',
     label: '全景巡检',
-    ringTitle: '国标官方 81 环黄金基准 (第 100 至 180 环)',
+    ringTitle: '国标官方 81 环黄金基准（第 100 至 180 环）',
     gradeLabel: '第 110 至 160 环为 5 级大修段',
     gradeTone: 'red',
     summary: '两侧第 100 至 109 环与第 161 至 180 环为 3 级加强养护区段，中部 51 环连续触发 5 级整修对策。',
-    metricLabel: '对拍校验一致率',
-    metricValue: '81 / 81 环 (100%)',
+    metricLabel: '独立核对一致率',
+    metricValue: '81 / 81 环（100%）',
     cameraPos: [14.2, 4.1, 29.5],
     cameraTarget: [-1.2, -0.35, 3.5],
     highlightRing: null,
@@ -116,7 +116,7 @@ export const HERO_PRESETS: HeroPreset[] = [
     gradeTone: 'amber',
     summary: '综合分 4.5 按国标数学四舍五入应升为 5 级；系统自动拦截默认银行家舍入导致的 4 级漏判并打回重写。',
     metricLabel: '单环计算分值',
-    metricValue: '4.5 -> 5 级',
+    metricValue: '4.5 → 5 级',
     cameraPos: [10.4, 2.8, 17.8],
     cameraTarget: [-0.8, 0.0, 29.3],
     highlightRing: 112,
@@ -130,8 +130,8 @@ export const HERO_PRESETS: HeroPreset[] = [
     summary: '重度混凝土剥落伴钢筋外露锈蚀命中第 5.0.12 条强制红线，独立验算底座禁止通过综合加权降级。',
     metricLabel: '红线拦截规则',
     metricValue: 'T/CECS 788-5.0.12',
-    cameraPos: [10.8, 2.9, -31.0],
-    cameraTarget: [-0.8, 0.0, -19.5],
+    cameraPos: [10.8, 2.9, -24.5],
+    cameraTarget: [-0.8, 0.0, -13.44],
     highlightRing: 152,
   },
 ];
@@ -140,21 +140,21 @@ export const CONTRAST_ROWS: ContrastRow[] = [
   {
     dimension: '多轮误差扩散',
     freeAgentIssue: '自由对话串联 4 个大模型，上游漏判直接污染下游处置建议',
-    freeAgentEvidence: '顶刊实测 GPT-4o 均分 7.3/10 (偏差 +G3.6)，Gemma3-27B 跌至 4.6/10',
-    tunnelCrewSolution: '独立确定性程序对每一环结果逐项对拍，发现偏差直接打回重写',
+    freeAgentEvidence: '上游环节一旦漏判，偏差随对话逐轮放大，最终处置建议随之失真',
+    tunnelCrewSolution: '独立确定性程序对每一环结果逐项核对，发现偏差直接打回重写',
     tunnelCrewEvidence: '国标官方 81 环与 3 个对策区段 100% 逐项一致',
   },
   {
     dimension: '重复运行一致性',
     freeAgentIssue: '同输入连跑结果大幅漂移，调低温度削弱推理、调高无法复现',
-    freeAgentEvidence: '同场景连跑 5 轮得分在 5.0 至 8.3 之间波动',
+    freeAgentEvidence: '相同输入重复运行，结论与数值都可能变化，难以复核',
     tunnelCrewSolution: '算法执行与规则判定交由确定性运行底座，模型只生成受检计算代码',
     tunnelCrewEvidence: '相同输入连续 3 轮运行结果哈希 100% 比特级一致',
   },
   {
     dimension: '空间定位与测量',
     freeAgentIssue: '视觉模型直接盲猜病害坐标与尺寸，缺少物理标尺仍编造数值',
-    freeAgentEvidence: '像素定位平均偏移 243 至 360px，甚至在危房旁建议搭避难所',
+    freeAgentEvidence: '缺少物理标尺时，仍会给出看似精确的坐标与毫米数值',
     tunnelCrewSolution: '经典 OpenCV 零训练分割测宽 + 无标尺或低把握强制暂停人工确认',
     tunnelCrewEvidence: '60 张真值离线评测裂缝平均交并比提升至 41.80% (提升 5.75 倍)',
   },
@@ -191,16 +191,16 @@ export const AGENT_STEPS: AgentStepItem[] = [
   },
   {
     stepNumber: '03',
-    roleTitle: '核查与独立验算',
+    roleTitle: '审查与验算智能体',
     plainTitle: '核对计算结果，算错打回重写',
     responsibility: '独立基准程序逐环比对计算结果；一旦查出偏差，核查智能体定位根因并打回定向重写。',
-    boundary: '最多 3 轮硬停；未通过绝不放行，也不捏造通过结论。',
+    boundary: '最多 3 轮自动终止；未通过绝不放行，也不捏造通过结论。',
   },
   {
     stepNumber: '04',
-    roleTitle: '视觉复核与报告',
-    plainTitle: '确认现场照片并生成报告',
-    responsibility: '低把握、无标尺或触红线照片必须由工程师人工确认；全部锁数后输出 9 段国标中文报告。',
+    roleTitle: '报告智能体',
+    plainTitle: '汇总生成国标报告',
+    responsibility: '全部数值经核对锁定后，汇总三体系结论，输出完整国标中文评估报告与零依赖脱机复算包。',
     boundary: '报告智能体只解释三体系分歧与建议，严禁改动任何已验算数字。',
   },
 ];
@@ -213,7 +213,7 @@ export const REWRITE_ROUNDS: RewriteRoundItem[] = [
     statusTone: 'red',
     headline: '初版代码误用内置银行家舍入，导致第 112 环与第 116 环被压低为 4 级',
     explanation:
-      '系统在独立对拍阶段立刻捕获第 112 环与第 116 环实得 4.5 分却输出 4 级的偏差，流程原地暂停并拒绝生成报告。',
+      '系统在独立核对阶段立刻捕获第 112 环与第 116 环实得 4.5 分却输出 4 级的偏差，流程原地暂停并拒绝生成报告。',
     consistency: '79 / 81 环一致 (拦截)',
     diffLines: [
       { type: 'context', lineNo: '42', code: '# @rule[T/CECS788-5.0.4] 单环综合健康度取整' },
@@ -273,7 +273,7 @@ export const VISION_CASES: VisionCaseItem[] = [
     gateTone: 'green',
     scaleText: '标定比例尺 0.20 mm/px',
     findingText: '采用多尺度黑帽与二维管状滤波提取真实裂缝骨骼，结合已知标尺换算最大缝宽，直接锚定第 112 环台账。',
-    citationText: '影像来源: TACK Tunnel Data (Sjölander et al., 2025, arXiv:2512.14477)',
+    citationText: '影像来源: 项目内置隧道病害素材库',
   },
   {
     id: 'P06',
@@ -288,7 +288,7 @@ export const VISION_CASES: VisionCaseItem[] = [
     gateTone: 'amber',
     scaleText: '缺少物理标定比例尺',
     findingText: '由于现场照片未附带物理标尺且暗影区把握度偏低，系统自动暂停流转并交由工程师复核，绝不编造毫米数值。',
-    citationText: '影像来源: TACK Tunnel Data (Sjölander et al., 2025, arXiv:2512.14477)',
+    citationText: '影像来源: 项目内置隧道病害素材库',
   },
   {
     id: 'P07',
@@ -297,7 +297,7 @@ export const VISION_CASES: VisionCaseItem[] = [
     category: '剥落露筋 · 5.0.12 红线',
     ringText: '第 152 环 · F 块',
     rawSrc: './evidence/P07_raw.jpg',
-    annotatedSrc: './evidence/P07_annotated.png',
+    annotatedSrc: './evidence/P07_annotated.webp',
     requiresHumanConfirm: true,
     gateLabel: '命中第 5.0.12 条安全红线',
     gateTone: 'red',
@@ -318,7 +318,7 @@ export const VISION_CASES: VisionCaseItem[] = [
     gateTone: 'green',
     scaleText: '标定比例尺 0.25 mm/px',
     findingText: '在真实地铁隧道电缆管线、螺栓盒与接缝共存的彩色实拍画面中，能够区分笔直管片拼缝与曲折结构裂缝。',
-    citationText: '影像来源: 同济大学公开学术样例 (Feng et al., 2024, Structural Health Monitoring)',
+    citationText: '影像来源: 项目内置隧道病害素材库（上海地铁盾构区间实拍样例）',
   },
   {
     id: 'P09',
@@ -333,7 +333,7 @@ export const VISION_CASES: VisionCaseItem[] = [
     gateTone: 'green',
     scaleText: '标定比例尺 0.25 mm/px',
     findingText: '包含红色消防管道、黑色线缆与管片正常接缝，用于检验系统在复杂工况下不把正常设施误判为病害。',
-    citationText: '影像来源: 同济大学公开学术样例 (Feng et al., 2024, Structural Health Monitoring)',
+    citationText: '影像来源: 项目内置隧道病害素材库（上海地铁盾构区间实拍样例）',
   },
 ];
 
@@ -375,8 +375,8 @@ export const BENCHMARK_CASES: BenchmarkCase[] = [
     corrections: [
       {
         title: '单环取整规则 (式 5.0.4)',
-        wrongValue: '银行家舍入 4.5 -> 4',
-        rightValue: '数学四舍五入 4.5 -> 5',
+        wrongValue: '银行家舍入 4.5 → 4',
+        rightValue: '数学四舍五入 4.5 → 5',
         reason: '修复第 112 环与第 116 环被低估一级的风险，确保 5 级大修区段完整覆盖。',
       },
       {
@@ -430,8 +430,8 @@ export const BENCHMARK_CASES: BenchmarkCase[] = [
     corrections: [
       {
         title: 'TSI 收敛变形量纲纠偏',
-        wrongValue: '直接代入 20.31 mm -> TSI 2.43',
-        rightValue: '换算 3.276 ‰D -> TSI 3.97',
+        wrongValue: '直接代入 20.31 mm → TSI 2.43',
+        rightValue: '换算 3.276 ‰D → TSI 3.97',
         reason: '按上海地铁 6200 mm 标准外径换算为千分比，避免跨 1.5 个等级的严重失真。',
       },
       {

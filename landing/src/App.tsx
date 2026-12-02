@@ -4,6 +4,7 @@ import {
   ArrowRight,
   ArrowUpRight,
   CheckCircle2,
+  CircleDot,
   Code2,
   Eye,
   FileCheck2,
@@ -54,7 +55,7 @@ function getGradeBadgeClass(level: 1 | 2 | 3 | 4 | 5): string {
     case 4:
       return 'border-[#FED7AA] bg-[#FFF7ED] text-[#C2410C]';
     case 5:
-      return 'border-[#FECACA] bg-[#FEF2F2] text-[#DC2626]';
+      return 'border-[#FECACA] bg-[#FEF2F2] text-[#B91C1C]';
   }
 }
 
@@ -63,6 +64,7 @@ export const App: React.FC = () => {
 
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [heroPreset, setHeroPreset] = useState<HeroPreset>(HERO_PRESETS[0]);
+  const [heroResetNonce, setHeroResetNonce] = useState<number>(0);
 
   const [selectedRoundId, setSelectedRoundId] = useState<RewriteRoundItem['id']>('round1');
   const activeRound = useMemo(
@@ -135,25 +137,25 @@ export const App: React.FC = () => {
   };
 
   return (
-    <div className="min-h-dvh bg-[#F4F7FB] text-[#0E1726]">
+    <div className="min-h-dvh bg-[#F5F7FA] text-[#0F172A]">
       {/* Subtle grain layer per STANDARDS.md */}
       <div className="grain-overlay" aria-hidden="true" />
 
       {/* Native CSS Scroll-Driven Progress Bar */}
       <div id="scroll-progress-bar" ref={progressBarRef} aria-hidden="true" />
 
-      {/* Top Navigation Bar (64px, clean 3-group structure) */}
-      <header className="sticky top-0 z-50 border-b border-[#DCE3EE] bg-[#FFFFFF]/95 backdrop-blur-sm">
-        <div className="mx-auto flex h-16 max-w-[1220px] items-center justify-between gap-4 px-5 sm:px-8">
+      {/* Top Navigation Bar (62px, unified with workbench) */}
+      <header className="sticky top-0 z-50 border-b border-[#E2E8F0] bg-white">
+        <div className="mx-auto flex h-[62px] max-w-[1220px] items-center justify-between gap-4 px-5 sm:px-8">
           <a
             href="#hero-top"
-            className="inline-flex min-h-[40px] items-center gap-2.5 text-[#0E1726] focus-visible:rounded-[8px]"
+            className="inline-flex min-h-[44px] items-center gap-2.5 text-[#0F172A] focus-visible:rounded-[8px]"
           >
             <span
-              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border-2 border-[#0E1726]"
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] bg-[#2563EB] text-white"
               aria-hidden="true"
             >
-              <span className="h-2 w-2 rounded-full bg-[#2563EB]" />
+              <CircleDot className="h-[18px] w-[18px]" strokeWidth={2.2} />
             </span>
             <span className="text-[17px] font-bold tracking-tight">TunnelCrew</span>
           </a>
@@ -163,7 +165,7 @@ export const App: React.FC = () => {
               <a
                 key={item.href}
                 href={item.href}
-                className="inline-flex min-h-[40px] items-center text-[14px] font-medium text-[#475569] transition-colors hover:text-[#0E1726]"
+                className="inline-flex min-h-[40px] items-center text-[14.5px] font-semibold text-[#475569] transition-colors hover:text-[#0F172A]"
               >
                 {item.label}
               </a>
@@ -172,8 +174,8 @@ export const App: React.FC = () => {
 
           <div className="flex items-center gap-2.5">
             <a
-              href="/"
-              className="tc-btn inline-flex min-h-[40px] items-center gap-1.5 rounded-[8px] bg-[#2563EB] px-4 py-2 text-[14px] font-semibold text-white hover:bg-[#1D4ED8]"
+              href="/?preset=case1_cecs81"
+              className="tc-btn inline-flex min-h-[44px] items-center gap-1.5 rounded-[8px] bg-[#2563EB] px-4 py-2 text-[14px] font-semibold text-white hover:bg-[#1D4ED8] sm:min-h-[40px]"
             >
               <span>进入工作台</span>
               <ArrowUpRight className="h-4 w-4 shrink-0" aria-hidden="true" />
@@ -185,7 +187,7 @@ export const App: React.FC = () => {
               aria-expanded={mobileNavOpen}
               aria-controls="mobile-nav-drawer"
               aria-label={mobileNavOpen ? '收起页面导航' : '展开页面导航'}
-              className="tc-btn inline-flex h-11 w-11 items-center justify-center rounded-[8px] border border-[#DCE3EE] bg-white text-[#0E1726] hover:bg-[#EEF3F9] md:hidden"
+              className="tc-btn inline-flex h-11 w-11 items-center justify-center rounded-[8px] border border-[#E2E8F0] bg-white text-[#0F172A] hover:bg-[#F8FAFC] md:hidden"
             >
               {mobileNavOpen ? (
                 <X className="h-5 w-5" aria-hidden="true" />
@@ -200,7 +202,7 @@ export const App: React.FC = () => {
         <div
           id="mobile-nav-drawer"
           hidden={!mobileNavOpen}
-          className="border-t border-[#DCE3EE] bg-white px-5 py-3 md:hidden"
+          className="border-t border-[#E2E8F0] bg-white px-5 py-3 md:hidden"
         >
           <nav className="flex flex-col gap-1" aria-label="移动端页面导航">
             {NAV_LINKS.map((item) => (
@@ -208,7 +210,7 @@ export const App: React.FC = () => {
                 key={item.href}
                 href={item.href}
                 onClick={() => setMobileNavOpen(false)}
-                className="flex min-h-[44px] items-center rounded-[8px] px-3 text-[15px] font-medium text-[#0E1726] hover:bg-[#EEF3F9]"
+                className="flex min-h-[44px] items-center rounded-[8px] px-3 text-[15px] font-medium text-[#0F172A] hover:bg-[#F8FAFC]"
               >
                 {item.label}
               </a>
@@ -218,62 +220,62 @@ export const App: React.FC = () => {
       </header>
 
       <main>
-        {/* SECTION 1 · HERO (opens · #F4F7FB · Asymmetric 5:7 · Live Three.js Optical Viewport) */}
+        {/* SECTION 1 · HERO */}
         <section
           id="hero-top"
-          className="border-b border-[#DCE3EE] bg-[#F4F7FB] pb-16 pt-10 sm:pb-24 sm:pt-14"
+          className="scroll-mt-[72px] border-b border-[#E2E8F0] bg-[#F5F7FA] pb-14 pt-8 sm:pb-20 sm:pt-10"
         >
-          <div className="mx-auto grid max-w-[1220px] grid-cols-1 items-start gap-10 px-5 sm:px-8 lg:grid-cols-12 lg:gap-12">
+          <div className="mx-auto grid max-w-[1220px] grid-cols-1 items-start gap-8 px-5 sm:px-8 lg:grid-cols-12 lg:gap-10">
             {/* Left narrative & CTA column (5 cols) */}
-            <div className="lg:col-span-5 lg:pt-2">
+            <div className="lg:col-span-5 lg:pt-1">
               <p className="inline-flex items-center gap-2 rounded-full border border-[#BFDBFE] bg-[#EFF6FF] px-3.5 py-1 text-[13px] font-semibold text-[#1D4ED8]">
                 <ShieldCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
                 <span>城市轨道交通盾构隧道健康诊断平台</span>
               </p>
 
-              <h1 className="mt-5 text-[clamp(34px,4vw,50px)] font-extrabold leading-[1.18] tracking-[-0.02em] text-[#0E1726]">
+              <h1 className="mt-4 text-[clamp(30px,3.3vw,46px)] font-extrabold leading-[1.18] tracking-[-0.02em] text-[#0F172A]">
                 让多智能体写计算，
                 <br />
                 让确定性底座管对错
               </h1>
 
-              <p className="mt-5 text-[16px] leading-[1.7] text-[#475569]">
-                面向地铁结构运维与科研核查的盾构隧道多智能体诊断工作台。大模型负责看图初判、制定方案、编写带国标条款锚点的计算脚本与解释分歧；独立确定性程序负责逐环对拍验算、拦截错判打回重写、锁定安全红线并导出脱机复算包。
+              <p className="mt-4 text-[15.5px] leading-[1.7] text-[#475569]">
+                面向地铁结构运维与科研核查的盾构隧道多智能体诊断工作台。4 个协作智能体（规划、编程、审查验算、报告）负责制定方案、编写带国标条款锚点的计算脚本与解释分歧；照片识别由 OpenCV 确定性视觉识别引擎完成（非在线模型）；独立确定性程序负责逐环核对验算、拦截错判打回重写、锁定安全红线并导出脱机复算包。
               </p>
 
-              <div className="mt-8 flex flex-wrap items-center gap-3">
+              <div className="mt-7 flex flex-wrap items-center gap-3">
                 <a
-                  href="/"
+                  href="/?preset=case1_cecs81"
                   className="tc-btn inline-flex min-h-[46px] items-center gap-2 rounded-[8px] bg-[#2563EB] px-5 py-2.5 text-[15px] font-semibold text-white hover:bg-[#1D4ED8]"
                 >
-                  <span>进入诊断工作台</span>
+                  <span>进入工作台体验 81 环</span>
                   <ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" />
                 </a>
                 <a
-                  href="#truth-bench"
-                  className="tc-btn inline-flex min-h-[46px] items-center gap-2 rounded-[8px] border border-[#CBD5E1] bg-white px-5 py-2.5 text-[15px] font-semibold text-[#0E1726] hover:border-[#94A3B8] hover:bg-[#EEF3F9]"
+                  href="/"
+                  className="tc-btn inline-flex min-h-[46px] items-center gap-2 rounded-[8px] border border-[#CBD5E1] bg-white px-5 py-2.5 text-[15px] font-semibold text-[#0F172A] hover:border-[#94A3B8] hover:bg-[#F8FAFC]"
                 >
-                  <span>查看 81 环真值物证</span>
+                  <span>上传现场实拍照片</span>
                 </a>
               </div>
 
               {/* Verified hairline metric strip */}
-              <dl className="mt-10 grid grid-cols-3 gap-3 border-t border-[#DCE3EE] pt-6 sm:gap-4">
+              <dl className="mt-8 grid grid-cols-3 gap-3 border-t border-[#E2E8F0] pt-5 sm:gap-4">
                 <div>
                   <dt className="text-[13px] text-[#526075]">81 环一致率</dt>
-                  <dd className="mt-1 font-mono text-[22px] font-bold tracking-tight text-[#0E1726] tabular-nums sm:text-[26px]">
+                  <dd className="mt-1 font-mono text-[22px] font-bold tracking-tight text-[#0F172A] tabular-nums sm:text-[26px]">
                     100%
                   </dd>
                 </div>
-                <div className="border-l border-[#DCE3EE] pl-3 sm:pl-4">
+                <div className="border-l border-[#E2E8F0] pl-3 sm:pl-4">
                   <dt className="text-[13px] text-[#526075]">3 轮复算偏差</dt>
-                  <dd className="mt-1 font-mono text-[22px] font-bold tracking-tight text-[#0E1726] tabular-nums sm:text-[26px]">
+                  <dd className="mt-1 font-mono text-[22px] font-bold tracking-tight text-[#0F172A] tabular-nums sm:text-[26px]">
                     0
                   </dd>
                 </div>
-                <div className="border-l border-[#DCE3EE] pl-3 sm:pl-4">
+                <div className="border-l border-[#E2E8F0] pl-3 sm:pl-4">
                   <dt className="text-[13px] text-[#526075]">582 环 TSI</dt>
-                  <dd className="mt-1 font-mono text-[22px] font-bold tracking-tight text-[#0E1726] tabular-nums sm:text-[26px]">
+                  <dd className="mt-1 font-mono text-[22px] font-bold tracking-tight text-[#0F172A] tabular-nums sm:text-[26px]">
                     3.97
                   </dd>
                 </div>
@@ -282,7 +284,15 @@ export const App: React.FC = () => {
 
             {/* Right dominant optical stage (7 cols) */}
             <div className="lg:col-span-7">
-              <HeroTunnel3D activePreset={heroPreset} onSelectPreset={setHeroPreset} />
+              <HeroTunnel3D
+                activePreset={heroPreset}
+                resetNonce={heroResetNonce}
+                onSelectPreset={setHeroPreset}
+                onResetView={() => {
+                  setHeroPreset(HERO_PRESETS[0]);
+                  setHeroResetNonce((n) => n + 1);
+                }}
+              />
             </div>
           </div>
         </section>
@@ -298,7 +308,7 @@ export const App: React.FC = () => {
                 为什么自由协作的多智能体，在真实地铁隧道工程里不敢直接签发报告？
               </h2>
               <p className="mt-3.5 text-[15px] leading-[1.7] text-[#475569]">
-                2026 年发表于 Nature Communications 的土木多智能体框架 DisasTeller 证明了多角色协作的效率潜力，同时也如实暴露了自由对话式架构在工程定级中的 5 项硬伤。TunnelCrew 将这 5 项硬伤逐一拆解为可验证的确定性工程门禁。
+                自由对话式多智能体在真实工程定级中容易出现误差扩散、结果漂移、凭空测量、口径混杂与黑盒不可复算这 5 类风险。TunnelCrew 把这 5 类风险逐一拆解为可验证的确定性工程门禁，并以 T/CECS 788-2020 国标 81 环官方基准逐项实测核验。
               </p>
             </div>
 
@@ -311,7 +321,7 @@ export const App: React.FC = () => {
                       工程核查维度
                     </th>
                     <th scope="col" className="w-[41%] px-5 py-3.5">
-                      自由协作多智能体实测短板 (DisasTeller 2026)
+                      自由协作多智能体常见短板
                     </th>
                     <th scope="col" className="w-[44%] px-5 py-3.5 text-[#1D4ED8]">
                       TunnelCrew 确定性底座解法与实测结果
@@ -378,20 +388,20 @@ export const App: React.FC = () => {
           className="border-b border-[#DCE3EE] bg-[#EEF3F9] py-20 sm:py-28"
         >
           <div className="mx-auto max-w-[960px] px-5 sm:px-8">
-            <p className="text-[clamp(22px,2.5vw,32px)] font-bold leading-[1.48] tracking-[-0.015em] text-[#0E1726]">
+            <h2 className="text-[clamp(22px,2.5vw,32px)] font-bold leading-[1.48] tracking-[-0.015em] text-[#0F172A]">
               大模型负责看图、制定方案、编写计算脚本与解释分歧；确定性底座负责安全门禁、受限运行、逐环验算与红线锁定。
-            </p>
+            </h2>
             <div className="mt-10 grid grid-cols-1 gap-8 border-t border-[#CBD5E1] pt-8 sm:grid-cols-2">
               <div>
-                <h2 className="text-[15px] font-bold text-[#0E1726]">概率型智能体的能力边界</h2>
+                <h3 className="text-[15px] font-bold text-[#0F172A]">概率型智能体的能力边界</h3>
                 <p className="mt-2 text-[14px] leading-[1.7] text-[#475569]">
                   发挥视觉理解、规范解读、代码生成与多体系仲裁优势，但绝不让模型自行决定流程放行，更不允许口头修改验算数字。
                 </p>
               </div>
               <div>
-                <h2 className="text-[15px] font-bold text-[#1D4ED8]">确定性运行底座的铁律职责</h2>
+                <h3 className="text-[15px] font-bold text-[#1D4ED8]">确定性运行底座的铁律职责</h3>
                 <p className="mt-2 text-[14px] leading-[1.7] text-[#475569]">
-                  状态流转、安全隔离、独立基准对拍、3 轮重写硬停、第 5.0.12 条红线强制升级与本地审计落盘，全部由确定性代码执行。
+                  状态流转、安全隔离、独立基准核对、最多 3 轮自动终止、第 5.0.12 条红线强制升级与本地审计落盘，全部由确定性代码执行。
                 </p>
               </div>
             </div>
@@ -409,13 +419,14 @@ export const App: React.FC = () => {
                 四步大白话分工，查出算错自动打回重写
               </h2>
               <p className="mt-3.5 text-[15px] leading-[1.7] text-[#475569]">
-                不是把多智能体藏在黑盒日志里，而是把每一次分工、拦截与改码清清楚楚摆在台面上。下面展示国标 81 环实测中，系统如何捕获默认银行家舍入错误并在 3 轮内自主修正至零偏差。
+                不是把多智能体藏在黑盒日志里，而是把每一次分工、拦截与改码清清楚楚摆在台面上。4 个协作智能体（规划、编程、审查验算、报告）之外，照片识别由 OpenCV 确定性视觉识别引擎完成（非在线模型）。下面展示国标 81 环实测中，系统如何捕获默认银行家舍入错误并在 3 轮内自主修正至零偏差。
               </p>
             </div>
 
             <div className="mt-10 grid grid-cols-1 items-start gap-8 lg:grid-cols-12">
-              {/* Left 4-step plain-Chinese workflow (5 cols) */}
-              <ol className="space-y-4 lg:col-span-5">
+              {/* Left 4-step plain-Chinese workflow + vision engine card (5 cols) */}
+              <div className="lg:col-span-5">
+              <ol className="space-y-4">
                 {AGENT_STEPS.map((step) => (
                   <li
                     key={step.stepNumber}
@@ -439,6 +450,23 @@ export const App: React.FC = () => {
                   </li>
                 ))}
               </ol>
+
+              {/* 视觉识别引擎卡：确定性模块，视觉上与 4 个智能体卡区分 */}
+              <div className="mt-4 rounded-[12px] border border-dashed border-[#94A3B8] bg-[#EEF3F9] p-4 sm:p-5">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <h3 className="text-[16px] font-bold text-[#0E1726]">识别照片并实测尺寸</h3>
+                  <span className="rounded-full border border-[#2563EB] bg-white px-2.5 py-0.5 text-[13px] font-semibold text-[#2563EB]">
+                    确定性模块
+                  </span>
+                </div>
+                <p className="mt-2 text-[14px] leading-relaxed text-[#475569]">
+                  视觉识别引擎采用 OpenCV 确定性算法完成病害分割与物理测宽，不是在线大模型；低把握、无标尺或触及第 5.0.12 条红线的照片自动暂停流转，交由工程师人工确认。
+                </p>
+                <p className="mt-2.5 border-t border-[#DCE3EE] pt-2 text-[13px] font-medium text-[#0E1726]">
+                  权限边界：只输出可复算的测量结果，缺比例尺时绝不编造毫米数值。
+                </p>
+              </div>
+              </div>
 
               {/* Right interactive 3-round code rewrite diff theater (7 cols) */}
               <div className="overflow-hidden rounded-[14px] border border-[#243248] bg-[#131B29] text-[#F1F5F9] shadow-[0_18px_46px_-22px_rgba(14,23,38,0.45)] lg:col-span-7">
@@ -518,7 +546,7 @@ export const App: React.FC = () => {
                           key={`${activeRound.id}-${i}`}
                           className={`flex gap-3 px-3.5 py-1 ${rowBg}`}
                         >
-                          <span className="w-6 shrink-0 select-none text-right text-[#64748B] tabular-nums">
+                          <span className="w-6 shrink-0 select-none text-right text-[#8494A7] tabular-nums">
                             {line.lineNo}
                           </span>
                           <span className="w-3 shrink-0 select-none font-bold">{marker}</span>
@@ -632,7 +660,7 @@ export const App: React.FC = () => {
                         type="button"
                         aria-pressed={!showAnnotated}
                         onClick={() => setShowAnnotated(false)}
-                        className={`tc-btn min-h-[34px] rounded-[6px] px-3 text-[13px] font-medium ${
+                        className={`tc-btn min-h-[44px] rounded-[6px] px-3 text-[13px] font-medium sm:min-h-[34px] ${
                           !showAnnotated
                             ? 'bg-[#2563EB] text-white'
                             : 'text-[#CBD5E1] hover:text-white'
@@ -644,7 +672,7 @@ export const App: React.FC = () => {
                         type="button"
                         aria-pressed={showAnnotated}
                         onClick={() => setShowAnnotated(true)}
-                        className={`tc-btn min-h-[34px] rounded-[6px] px-3 text-[13px] font-medium ${
+                        className={`tc-btn min-h-[44px] rounded-[6px] px-3 text-[13px] font-medium sm:min-h-[34px] ${
                           showAnnotated
                             ? 'bg-[#2563EB] text-white'
                             : 'text-[#CBD5E1] hover:text-white'
@@ -665,7 +693,6 @@ export const App: React.FC = () => {
                 <div className="relative flex aspect-[16/10] w-full items-center justify-center bg-[#0B101A]">
                   {!imageErrorMap[activeVisionSrc] ? (
                     <img
-                      key={activeVisionSrc}
                       src={activeVisionSrc}
                       alt={`${activeVision.title} ${showAnnotated && activeVision.annotatedSrc ? '测量标注图' : '原始实拍图'}`}
                       loading="lazy"
@@ -745,7 +772,7 @@ export const App: React.FC = () => {
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center justify-between gap-1.5">
                           <span className="font-mono text-[13px] font-bold text-[#2563EB]">
-                            {item.code} · {item.ringText}
+                            {item.code} {item.ringText}
                           </span>
                           {item.requiresHumanConfirm && (
                             <span className="rounded-full border border-[#FED7AA] bg-[#FFF7ED] px-2 py-0.5 text-[13px] font-semibold text-[#C2410C]">
@@ -780,9 +807,9 @@ export const App: React.FC = () => {
                 </p>
               </div>
 
-              {/* Dual case switcher */}
+              {/* Dual case switcher (375px responsive grid, zero overflow) */}
               <div
-                className="inline-flex rounded-[10px] border border-[#DCE3EE] bg-[#F4F7FB] p-1"
+                className="grid w-full grid-cols-1 gap-1 rounded-[10px] border border-[#E2E8F0] bg-[#F5F7FA] p-1 sm:inline-flex sm:w-auto sm:gap-0"
                 role="tablist"
                 aria-label="切换内置黄金算例"
               >
@@ -795,10 +822,10 @@ export const App: React.FC = () => {
                       role="tab"
                       aria-selected={active}
                       onClick={() => setSelectedCaseId(bc.id)}
-                      className={`tc-btn min-h-[40px] rounded-[8px] px-4 py-1.5 text-[14px] font-semibold ${
+                      className={`tc-btn min-h-[44px] rounded-[8px] px-4 py-1.5 text-[14px] font-semibold sm:min-h-[40px] ${
                         active
                           ? 'bg-white text-[#2563EB] shadow-sm'
-                          : 'text-[#475569] hover:text-[#0E1726]'
+                          : 'text-[#475569] hover:text-[#0F172A]'
                       }`}
                     >
                       {bc.tabLabel}
@@ -808,14 +835,31 @@ export const App: React.FC = () => {
               </div>
             </div>
 
-            {/* Active benchmark readout */}
-            <div key={activeBenchmark.id} className="panel-swap mt-8 rounded-[14px] border border-[#DCE3EE] bg-[#F4F7FB] p-5 sm:p-7">
-              <div className="flex flex-col justify-between gap-2 border-b border-[#DCE3EE] pb-5 md:flex-row md:items-end">
+            {/* Active benchmark readout (direct deep-link to workbench preset) */}
+            <div className="panel-swap mt-8 border-t border-[#E2E8F0] pt-6">
+              <div className="flex flex-col justify-between gap-3 pb-5 md:flex-row md:items-end">
                 <div>
-                  <h3 className="text-[19px] font-bold text-[#0E1726]">{activeBenchmark.title}</h3>
+                  <h3 className="text-[19px] font-bold text-[#0F172A]">{activeBenchmark.title}</h3>
                   <p className="mt-1.5 text-[14px] text-[#475569]">{activeBenchmark.subtitle}</p>
                 </div>
-                <p className="text-[13px] font-medium text-[#526075]">{activeBenchmark.sourceNote}</p>
+                <div className="flex flex-wrap items-center gap-3">
+                  <p className="text-[13px] font-medium text-[#526075]">{activeBenchmark.sourceNote}</p>
+                  <a
+                    href={
+                      activeBenchmark.id === 'case582'
+                        ? '/?preset=case2_shanghai582'
+                        : '/?preset=case1_cecs81'
+                    }
+                    className="tc-btn inline-flex min-h-[44px] items-center gap-1.5 rounded-[8px] border border-[#BFDBFE] bg-[#EFF6FF] px-3.5 py-1.5 text-[13.5px] font-semibold text-[#1D4ED8] hover:bg-[#DBEAFE] sm:min-h-[36px]"
+                  >
+                    <span>
+                      {activeBenchmark.id === 'case582'
+                        ? '在工作台打开 582 环成品'
+                        : '在工作台打开 81 环成品'}
+                    </span>
+                    <ArrowUpRight className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  </a>
+                </div>
               </div>
 
               {/* 3 hairline-separated stats */}
@@ -879,10 +923,10 @@ export const App: React.FC = () => {
                       <li key={corr.title} className="px-4 py-3.5">
                         <p className="text-[14px] font-bold text-[#0E1726]">{corr.title}</p>
                         <div className="mt-1.5 flex flex-wrap items-center gap-2 font-mono text-[13px] tabular-nums">
-                          <span className="rounded bg-[#FEF2F2] px-2 py-0.5 text-[#DC2626] line-through">
+                          <span className="rounded bg-[#FEF2F2] px-2 py-0.5 text-[#B91C1C] line-through">
                             {corr.wrongValue}
                           </span>
-                          <span className="text-[#526075]">-&gt;</span>
+                          <span className="text-[#526075]">→</span>
                           <span className="rounded bg-[#ECFDF5] px-2 py-0.5 font-semibold text-[#047857]">
                             {corr.rightValue}
                           </span>
@@ -998,19 +1042,25 @@ export const App: React.FC = () => {
 
                 <div className="flex flex-col gap-3 lg:col-span-5 lg:items-end">
                   <a
-                    href="/"
+                    href="/?preset=case1_cecs81"
                     className="tc-btn inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-[8px] bg-[#2563EB] px-6 py-3 text-[15px] font-semibold text-white hover:bg-[#1D4ED8] sm:w-auto lg:min-w-[240px]"
                   >
-                    <span>进入 TunnelCrew 工作台</span>
+                    <span>进入工作台体验 81 环</span>
                     <ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" />
                   </a>
                   <button
                     type="button"
                     onClick={() => setDialogOpen(true)}
-                    className="tc-btn inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-[8px] border border-[#CBD5E1] bg-white px-6 py-2.5 text-[15px] font-semibold text-[#0E1726] hover:border-[#94A3B8] hover:bg-[#F4F7FB] sm:w-auto lg:min-w-[240px]"
+                    className="tc-btn inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-[8px] border border-[#CBD5E1] bg-white px-6 py-2.5 text-[15px] font-semibold text-[#0F172A] hover:border-[#94A3B8] hover:bg-[#F8FAFC] sm:w-auto lg:min-w-[240px]"
                   >
                     <span>查看脱机验证清单</span>
                   </button>
+                  <a
+                    href="/"
+                    className="tc-btn inline-flex min-h-[44px] w-full items-center justify-center text-[14px] font-semibold text-[#2563EB] hover:underline sm:w-auto"
+                  >
+                    或直接上传自有现场照片独立评估
+                  </a>
                 </div>
               </div>
             </div>
@@ -1019,22 +1069,22 @@ export const App: React.FC = () => {
       </main>
 
       {/* Clean minimal footer */}
-      <footer className="border-t border-[#DCE3EE] bg-white py-8 text-[13px] text-[#526075]">
+      <footer className="border-t border-[#E2E8F0] bg-white py-8 text-[13px] text-[#526075]">
         <div className="mx-auto flex max-w-[1220px] flex-col justify-between gap-4 px-5 sm:flex-row sm:items-center sm:px-8">
           <div>
-            <p className="font-semibold text-[#0E1726]">
+            <p className="font-semibold text-[#0F172A]">
               TunnelCrew · 盾构隧道多智能体健康诊断与三维数字孪生工作台
             </p>
             <p className="mt-1">
-              内置评价规范：T/CECS 788-2020、TSI (Li et al., TUST 2017)、云-Copula-证据理论
+              内置评价规范：T/CECS 788-2020、TSI（Li et al., TUST 2017）、云-Copula-证据理论
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-5">
-            <a href="#hero-top" className="min-h-[36px] inline-flex items-center hover:text-[#0E1726]">
+            <a href="#hero-top" className="inline-flex min-h-[44px] items-center hover:text-[#0F172A] sm:min-h-[36px]">
               返回顶部
             </a>
-            <a href="/" className="min-h-[36px] inline-flex items-center font-semibold text-[#2563EB] hover:text-[#1D4ED8]">
-              打开工作台
+            <a href="/?preset=case1_cecs81" className="inline-flex min-h-[44px] items-center font-semibold text-[#2563EB] hover:text-[#1D4ED8] sm:min-h-[36px]">
+              进入工作台
             </a>
           </div>
         </div>

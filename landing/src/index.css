@@ -3,12 +3,12 @@
 @tailwind utilities;
 
 :root {
-  --bg-canvas: #F4F7FB;
+  --bg-canvas: #F5F7FA;
   --surface: #FFFFFF;
-  --surface-subtle: #EEF3F9;
+  --surface-subtle: #F8FAFC;
   --optical-stage: #131B29;
-  --border: #DCE3EE;
-  --ink-primary: #0E1726;
+  --border: #E2E8F0;
+  --ink-primary: #0F172A;
   --ink-secondary: #475569;
   --ink-muted: #526075;
   --accent: #2563EB;
@@ -88,7 +88,7 @@ h2 {
   background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.78' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
 }
 
-/* Scroll progress indicator (modern-web-guidance: scroll-progress-indicator) */
+/* Scroll progress indicator */
 #scroll-progress-bar {
   position: fixed;
   top: 0;
@@ -155,13 +155,13 @@ h2 {
   background-color: var(--surface);
   border: 1px solid var(--border);
   box-shadow:
-    0 1px 2px rgba(14, 23, 38, 0.04),
-    0 14px 32px -20px rgba(14, 23, 38, 0.14);
+    0 1px 2px rgba(15, 23, 42, 0.04),
+    0 14px 32px -20px rgba(15, 23, 42, 0.14);
 }
 
 .optical-stage-shell {
   content-visibility: auto;
-  contain-intrinsic-size: auto none auto 480px;
+  contain-intrinsic-block-size: auto 400px;
 }
 
 /* Section reveal: opt into transform+opacity motion only under no-preference */
@@ -185,26 +185,9 @@ h2 {
   }
 }
 
-/* Subtle panel content transition on interactive tab/case change */
+/* Subtle panel content transition */
 .panel-swap {
   transition: opacity var(--dur-panel) var(--ease-out);
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  @keyframes tc-panel-in {
-    from {
-      opacity: 0;
-      transform: translateY(6px);
-    }
-    to {
-      opacity: 1;
-      transform: translateY(0);
-    }
-  }
-
-  .panel-swap {
-    animation: tc-panel-in var(--dur-panel) var(--ease-out);
-  }
 }
 
 /* Native <dialog> discrete top-layer transition */
@@ -216,7 +199,7 @@ dialog.tc-dialog {
   color: var(--ink-primary);
   max-width: min(640px, calc(100vw - 32px));
   width: 100%;
-  box-shadow: 0 24px 60px -20px rgba(14, 23, 38, 0.28);
+  box-shadow: 0 24px 60px -20px rgba(15, 23, 42, 0.28);
   opacity: 0;
   transform: scale(0.96);
   transition:
@@ -240,7 +223,7 @@ dialog.tc-dialog[open] {
 }
 
 dialog.tc-dialog::backdrop {
-  background-color: rgba(14, 23, 38, 0.48);
+  background-color: rgba(15, 23, 42, 0.48);
 }
 
 @media (prefers-reduced-motion: reduce) {

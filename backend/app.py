@@ -717,10 +717,27 @@ def create_app(
             if sub_path:
                 cand = (LANDING_DIST_DIR / sub_path).resolve()
                 if cand.is_relative_to(LANDING_DIST_DIR.resolve()) and cand.is_file():
-                    return FileResponse(cand)
+                    headers = {"X-Content-Type-Options": "nosniff"}
+                    if sub_path.startswith("assets/"):
+                        headers["Cache-Control"] = "public, max-age=31536000, immutable"
+                    elif sub_path.startswith("evidence/"):
+                        headers["Cache-Control"] = "public, max-age=86400"
+                    return FileResponse(cand, headers=headers)
+                # 缺失的静态资产文件显式返回 404，绝不静默返回 200 HTML
+                if (
+                    sub_path.startswith(("assets/", "evidence/"))
+                    or "." in Path(sub_path).name
+                ):
+                    raise HTTPException(status_code=404, detail="请求的静态资源不存在")
             index_fp = LANDING_DIST_DIR / "index.html"
             if index_fp.is_file():
-                return FileResponse(index_fp, headers={"Cache-Control": "no-cache, must-revalidate"})
+                return FileResponse(
+                    index_fp,
+                    headers={
+                        "Cache-Control": "no-cache, must-revalidate",
+                        "X-Content-Type-Options": "nosniff",
+                    },
+                )
         return JSONResponse({"status": "ready", "message": "落地页静态资源待构建"}, status_code=404)
 
     if (WEB_DIST_DIR / "assets").is_dir():
@@ -734,10 +751,18 @@ def create_app(
             if full_path:
                 cand = (WEB_DIST_DIR / full_path).resolve()
                 if cand.is_relative_to(WEB_DIST_DIR.resolve()) and cand.is_file():
-                    return FileResponse(cand)
+                    return FileResponse(cand, headers={"X-Content-Type-Options": "nosniff"})
+                if "." in Path(full_path).name:
+                    raise HTTPException(status_code=404, detail="请求的静态资源不存在")
             index_fp = WEB_DIST_DIR / "index.html"
             if index_fp.is_file():
-                return FileResponse(index_fp, headers={"Cache-Control": "no-cache, must-revalidate"})
+                return FileResponse(
+                    index_fp,
+                    headers={
+                        "Cache-Control": "no-cache, must-revalidate",
+                        "X-Content-Type-Options": "nosniff",
+                    },
+                )
         return JSONResponse({"status": "ready", "message": "后端服务运行中，前端静态资源待构建"})
 
     return app
