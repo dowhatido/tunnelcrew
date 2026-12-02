@@ -646,8 +646,10 @@ class ProviderManager:
         for fb_pid in self._state.get("fallback_order") or []:
             if fb_pid in seen or fb_pid not in self._state["providers"]:
                 continue
+            p_meta = self._state["providers"][fb_pid]
             cand = self._build_route_for_provider(fb_pid)
-            if cand["api_key"] or (not cand["requires_key"]):
+            # 免密钥本地供应商（如 ollama）仅在探活通过（VERIFIED）时才允许加入自动回退，防止未启动的本地服务劫持真实报错
+            if cand["api_key"] or (not cand["requires_key"] and p_meta.get("status") == "VERIFIED"):
                 routes.append(cand)
                 seen.add(fb_pid)
         return routes
@@ -703,7 +705,10 @@ class ProviderManager:
         last_err_msg = ERROR_ZH_MAP["network"]
         t0 = time.monotonic()
 
-        net_retries_left = max(0, min(2, int(max_retries)))
+        req_retries = max(0, int(max_retries))
+        net_retries_left = min(3, max(req_retries, 3)) if req_retries > 0 else 0
+        retry_backoffs = (0.8, 1.8, 3.2)
+        retry_attempt = 0
         dropped_response_format = False
         expanded_tokens = False
 
@@ -742,14 +747,16 @@ class ProviderManager:
                 last_err_code, last_err_msg = self._classify_http_error(exc, None)
                 if last_err_code in ("timeout", "network") and net_retries_left > 0:
                     net_retries_left -= 1
+                    delay_s = retry_backoffs[min(retry_attempt, len(retry_backoffs) - 1)]
+                    retry_attempt += 1
                     # 强制丢弃半断开的长连接池，重试时重建全新 TLS 连接
                     if not ephemeral and run_id:
                         self.close_run_client(run_id)
                     if cancel_event is not None:
-                        if cancel_event.wait(0.45):
+                        if cancel_event.wait(delay_s):
                             raise ProviderCallError("cancelled", ERROR_ZH_MAP["cancelled"], int((time.monotonic() - t0) * 1000))
                     else:
-                        time.sleep(0.45)
+                        time.sleep(delay_s)
                     continue
                 break
             else:
@@ -767,7 +774,14 @@ class ProviderManager:
 
             latency_ms = int((time.monotonic() - t0) * 1000)
             if resp.status_code == 200:
-                data = resp.json()
+                try:
+                    data = resp.json()
+                except (ValueError, TypeError):
+                    last_err_code, last_err_msg = "bad_response", ERROR_ZH_MAP["bad_response"]
+                    break
+                if not isinstance(data, dict):
+                    last_err_code, last_err_msg = "bad_response", ERROR_ZH_MAP["bad_response"]
+                    break
                 choices = data.get("choices") or []
                 if not choices:
                     last_err_code, last_err_msg = "bad_response", ERROR_ZH_MAP["bad_response"]
@@ -828,11 +842,15 @@ class ProviderManager:
             if resp.status_code in (429,) or resp.status_code >= 500:
                 if net_retries_left > 0:
                     net_retries_left -= 1
+                    delay_s = retry_backoffs[min(retry_attempt, len(retry_backoffs) - 1)]
+                    retry_attempt += 1
+                    if not ephemeral and run_id:
+                        self.close_run_client(run_id)
                     if cancel_event is not None:
-                        if cancel_event.wait(0.5):
+                        if cancel_event.wait(delay_s):
                             raise ProviderCallError("cancelled", ERROR_ZH_MAP["cancelled"], int((time.monotonic() - t0) * 1000))
                     else:
-                        time.sleep(0.5)
+                        time.sleep(delay_s)
                     continue
             break
 

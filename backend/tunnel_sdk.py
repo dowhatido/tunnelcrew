@@ -6,7 +6,6 @@ from __future__ import annotations
 import json
 import math
 from decimal import Decimal, ROUND_HALF_UP
-from pathlib import Path
 from typing import Any
 
 _SQRT2 = math.sqrt(2.0)
@@ -15,6 +14,8 @@ _ALLOWED_SANDBOX_FILES = frozenset({"input.json", "rules.json", "result.json"})
 
 def load_json_file(filename: str) -> dict[str, Any]:
     """受控沙箱只读接口：仅允许读取当前工作目录下的 input.json 或 rules.json。"""
+    from pathlib import Path
+
     name = str(filename or "").strip()
     if name not in ("input.json", "rules.json"):
         raise PermissionError(f"沙箱仅允许读取 input.json 或 rules.json，拒绝访问：{name!r}")
@@ -26,6 +27,8 @@ def load_json_file(filename: str) -> dict[str, Any]:
 
 def save_json_file(filename: str, data: dict[str, Any]) -> None:
     """受控沙箱写入接口：仅允许写入当前工作目录下的 result.json。"""
+    from pathlib import Path
+
     name = str(filename or "").strip()
     if name != "result.json":
         raise PermissionError(f"沙箱仅允许写入 result.json，拒绝写入：{name!r}")
@@ -130,31 +133,47 @@ def merge_countermeasure_sections(
         if not indices:
             continue
 
-        # 合并间距 <= max_gap 且中间未被更高等级阻断的同级环段
+        # 合并真实环号间距 <= max_gap 且中间未被更高等级阻断的同级环段
         clusters: list[list[int]] = [[indices[0], indices[0]]]
         for cur in indices[1:]:
             prev_end = clusters[-1][1]
-            gap = cur - prev_end - 1
+            gap = ring_ids[cur] - ring_ids[prev_end] - 1
             blocked = any(assigned_grade[k] is not None for k in range(prev_end + 1, cur))
             if gap <= max_gap and not blocked:
                 clusters[-1][1] = cur
             else:
                 clusters.append([cur, cur])
 
-        # 向两端延伸 extend_rings 环（不越界、不侵占已认领的高等级段）
+        # 向两端延伸 extend_rings 环（不越界、不跨断号、不侵占已认领的高等级段）
         extended: list[list[int]] = []
         for lo, hi in clusters:
             ext_lo = lo
             steps = 0
-            while steps < extend_rings and ext_lo > 0 and assigned_grade[ext_lo - 1] is None:
+            while (
+                steps < extend_rings
+                and ext_lo > 0
+                and assigned_grade[ext_lo - 1] is None
+                and (ring_ids[ext_lo] - ring_ids[ext_lo - 1] == 1)
+            ):
                 ext_lo -= 1
                 steps += 1
             ext_hi = hi
             steps = 0
-            while steps < extend_rings and ext_hi < n - 1 and assigned_grade[ext_hi + 1] is None:
+            while (
+                steps < extend_rings
+                and ext_hi < n - 1
+                and assigned_grade[ext_hi + 1] is None
+                and (ring_ids[ext_hi + 1] - ring_ids[ext_hi] == 1)
+            ):
                 ext_hi += 1
                 steps += 1
-            if extended and ext_lo <= extended[-1][1] + 1:
+            if extended and (
+                ext_lo <= extended[-1][1]
+                or (
+                    ext_lo == extended[-1][1] + 1
+                    and ring_ids[ext_lo] - ring_ids[extended[-1][1]] == 1
+                )
+            ):
                 extended[-1][1] = max(extended[-1][1], ext_hi)
             else:
                 extended.append([ext_lo, ext_hi])
@@ -169,13 +188,13 @@ def merge_countermeasure_sections(
                 "grade": g,
             })
 
-    # 若仍有未认领零散环（例如极端低等级夹缝），按连续段归并
+    # 若仍有未认领零散环（例如极端低等级夹缝），按真实连续段归并
     i = 0
     while i < n:
         if assigned_grade[i] is None:
             j = i
             mx = ordered[i][1]
-            while j + 1 < n and assigned_grade[j + 1] is None:
+            while j + 1 < n and assigned_grade[j + 1] is None and (ring_ids[j + 1] - ring_ids[j] == 1):
                 j += 1
                 mx = max(mx, ordered[j][1])
             for k in range(i, j + 1):
@@ -191,10 +210,10 @@ def merge_countermeasure_sections(
             i += 1
 
     sections.sort(key=lambda s: s["start_ring"])
-    # 合并相邻且等级相同的区段
+    # 合并真实环号相邻且等级相同的区段
     merged: list[dict[str, Any]] = []
     for sec in sections:
-        if merged and merged[-1]["grade"] == sec["grade"] and idx_of[sec["start_ring"]] == idx_of[merged[-1]["end_ring"]] + 1:
+        if merged and merged[-1]["grade"] == sec["grade"] and sec["start_ring"] == merged[-1]["end_ring"] + 1:
             merged[-1]["end_ring"] = sec["end_ring"]
             merged[-1]["ring_count"] += sec["ring_count"]
         else:
@@ -598,6 +617,12 @@ def grade_single_defect(
             return g, "T/CECS788-B.0.3", f"剥落就高定级 → {g} 级"
         if explicit is not None:
             return int(explicit), "T/CECS788-B.0.3", f"剥落（显式 {explicit} 级）"
+        has_explicit_zero = any(
+            rec.get(k) is not None and float(rec[k]) == 0.0
+            for k in ("diameter_mm", "depth_mm", "area_m2")
+        )
+        if has_explicit_zero:
+            return 1, "T/CECS788-B.0.3", "已检无剥落（0.0）→ 1 级"
         return 2, "T/CECS788-B.0.3", "剥落（默认 2 级）"
 
     if dt in ("ring_opening", "环缝张开"):
@@ -624,6 +649,9 @@ def grade_single_defect(
     if dt in ("leaching", "泛碱", "泛碱析钙"):
         g = int(explicit) if explicit is not None else 2
         return g, "T/CECS788-B.0.2", f"渗水伴生泛碱 → {g} 级"
+
+    if dt in ("normal", "正常", "正常无病害", "无病害"):
+        return 1, "T/CECS788-5.0.4", "已检无病害 → 1 级"
 
     return int(explicit or 1), "T/CECS788-UNKNOWN", f"未知病害类型({dt})"
 

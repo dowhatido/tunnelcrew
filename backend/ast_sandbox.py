@@ -112,6 +112,18 @@ FORBIDDEN_ATTRS = frozenset(
         "system",
         "popen",
         "spawn",
+        "Path",
+        "iterdir",
+        "unlink",
+        "rmdir",
+        "rename",
+        "replace",
+        "chmod",
+        "chown",
+        "read_text",
+        "write_text",
+        "read_bytes",
+        "write_bytes",
     }
 )
 
@@ -300,7 +312,7 @@ def _build_audited_runner_code(backend_dir: str, work_dir: Path) -> str:
     """构造带 Python sys.addaudithook 运行时纵深防护的启动器代码。"""
     wd_str = str(work_dir.resolve())
     return (
-        "import os, sys, runpy, json, math, statistics, collections, itertools, decimal, pkgutil, tokenize, linecache, encodings\n"
+        "import os, sys, runpy, json, math, statistics, collections, itertools, decimal, pathlib, pkgutil, tokenize, linecache, encodings\n"
         f"sys.path.insert(0, {backend_dir!r})\n"
         "import tunnel_sdk\n"
         f"_WD = os.path.realpath({wd_str!r})\n"
@@ -308,7 +320,7 @@ def _build_audited_runner_code(backend_dir: str, work_dir: Path) -> str:
         "_WRITE_OK = {os.path.join(_WD, 'result.json')}\n"
         "_SYS_ROOTS = tuple({os.path.realpath(p) for p in (sys.prefix, sys.base_prefix, os.path.dirname(os.__file__)) if p})\n"
         "def _guard(event, args):\n"
-        "    if event in ('os.system', 'os.popen', 'subprocess.Popen', 'os.posix_spawn', 'os.exec', 'os.fork', 'socket.connect', 'socket.bind', 'socket.getaddrinfo', 'ctypes.dlopen'):\n"
+        "    if event in ('os.system', 'os.popen', 'subprocess.Popen', 'os.posix_spawn', 'os.exec', 'os.fork', 'socket.connect', 'socket.bind', 'socket.getaddrinfo', 'ctypes.dlopen', 'os.listdir', 'os.scandir', 'os.remove', 'os.unlink', 'os.rename', 'os.rmdir', 'os.mkdir', 'os.makedirs', 'os.chmod', 'os.chown', 'shutil.rmtree', 'glob.glob'):\n"
         "        raise PermissionError(f'沙箱运行时拦截敏感系统调用: {event}')\n"
         "    if event == 'open':\n"
         "        path, mode = args[0], (args[1] if len(args) > 1 else 'r')\n"

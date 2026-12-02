@@ -25,6 +25,7 @@
   --ease-out-ui: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-fast: cubic-bezier(0.2, 0, 0, 1);
   --dur-fast: 140ms;
+  --dur-exit: 160ms;
   --dur-normal: 220ms;
   /* MOTION.md v4.0：条形/进度类动画专用时长 */
   --dur-bar: 320ms;
@@ -108,6 +109,111 @@ textarea:focus-visible,
   animation: pageFadeIn var(--dur-fast) var(--ease-out-ui) both;
 }
 
+/* 面板切换淡入（供 Landing 3 轮 Diff 与交互区复用） */
+@keyframes tcPanelEnter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .panel-swap {
+    animation: tcPanelEnter 200ms var(--ease-out-ui) both;
+  }
+}
+
+/* 共享 3D 空间形变容器：严格仅过渡 GPU 合成属性 transform + clip-path（720ms 零 width/height 重排、零 WebGL 重分配） */
+.shared-3d-stage {
+  will-change: transform, clip-path;
+  transform-origin: 0 0;
+  overflow: hidden;
+}
+
+.shared-3d-stage.is-morphing {
+  transition:
+    transform 720ms var(--ease-out-ui),
+    clip-path 720ms var(--ease-out-ui),
+    opacity 220ms ease;
+}
+
+/* 工作台驾驶舱错峰入场编排（紧随 3D 飞入节奏，绝不位移 3D 停泊槽） */
+@keyframes tcChromeDropIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -8px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes tcPanelFadeOnly {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes tcPanelRiseIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  [data-workbench-entering="true"] .tc-enter-topbar {
+    animation: tcChromeDropIn 300ms var(--ease-out-ui) 140ms both;
+  }
+
+  [data-workbench-entering="true"] .tc-enter-frame {
+    animation: tcPanelFadeOnly 320ms var(--ease-out-ui) 240ms both;
+  }
+
+  [data-workbench-entering="true"] .tc-enter-left {
+    animation: tcPanelRiseIn 340ms var(--ease-out-ui) 260ms both;
+  }
+
+  [data-workbench-entering="true"] .tc-enter-right {
+    animation: tcPanelRiseIn 380ms var(--ease-out-ui) 210ms both;
+  }
+
+  .tc-landing-exit-layer {
+    animation: tcLandingFadeOut 165ms var(--ease-fast) forwards;
+  }
+}
+
+@keyframes tcLandingFadeOut {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+/* 精密冷白测绘底纹（对齐 concept-a-light.html） */
+.tc-drafting-bg {
+  background-color: #F7F9FC;
+  background-image:
+    radial-gradient(circle at 68% 45%, rgba(255, 255, 255, 0.96) 0%, rgba(248, 250, 252, 0.72) 56%, rgba(238, 243, 248, 0.88) 100%),
+    linear-gradient(to right, rgba(203, 213, 225, 0.28) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(203, 213, 225, 0.28) 1px, transparent 1px);
+  background-size: 100% 100%, 36px 36px, 36px 36px;
+}
+
 /* 原生弹窗：未打开时严格 display: none，绝不占位或拦截事件 */
 dialog.tc-dialog:not([open]) {
   display: none !important;
@@ -142,11 +248,50 @@ dialog.tc-dialog[open] {
 dialog.tc-dialog.closing {
   opacity: 0;
   transform: translateY(6px) scale(0.985);
+  transition: opacity var(--dur-exit) var(--ease-fast),
+    transform var(--dur-exit) var(--ease-fast);
 }
 
 dialog.tc-dialog::backdrop {
   background: rgba(15, 23, 42, 0.48);
   backdrop-filter: blur(4px);
+}
+
+/* 全屏三维/二维原生检视弹窗（遵循 MOTION.md 220ms 入场 / 160ms 退场契约） */
+dialog.tc-fullscreen-dialog:not([open]) {
+  display: none !important;
+}
+
+dialog.tc-fullscreen-dialog[open] {
+  margin: 0;
+  padding: 0;
+  border: none;
+  max-width: 100vw;
+  max-height: 100dvh;
+  width: 100vw;
+  height: 100dvh;
+  background: #131B29;
+  color: #F8FAFC;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  opacity: 1;
+  transition: opacity var(--dur-normal) var(--ease-out-ui);
+}
+
+@starting-style {
+  dialog.tc-fullscreen-dialog[open] {
+    opacity: 0;
+  }
+}
+
+dialog.tc-fullscreen-dialog.closing {
+  opacity: 0;
+  transition: opacity var(--dur-exit) var(--ease-fast);
+}
+
+dialog.tc-fullscreen-dialog::backdrop {
+  background: #0B111C;
 }
 
 /* OpenCV 3D 标框层（与 TunnelCanvas3D.tsx data-severity 属性精确绑定） */
@@ -346,6 +491,60 @@ dialog.tc-dialog::backdrop {
   line-height: 1.3;
 }
 
+/* 冷白精密测绘模式下的 3D 病害标框与高对比度霜白浮标 */
+[data-surface-theme="light"] .cv-box {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+[data-surface-theme="light"] .cv-box[data-severity="critical"] {
+  border-color: rgba(220, 38, 38, 0.92);
+  background: rgba(220, 38, 38, 0.08);
+}
+
+[data-surface-theme="light"] .cv-box[data-severity="amber"] {
+  border-color: rgba(217, 119, 6, 0.92);
+  background: rgba(217, 119, 6, 0.08);
+}
+
+[data-surface-theme="light"] .cv-box[data-severity="critical"] .cv-corner {
+  color: #DC2626;
+}
+
+[data-surface-theme="light"] .cv-box[data-severity="amber"] .cv-corner {
+  color: #D97706;
+}
+
+[data-surface-theme="light"] .cv-box[data-severity="anomaly"] .cv-corner {
+  color: #EA580C;
+}
+
+[data-surface-theme="light"] .cv-cross::before,
+[data-surface-theme="light"] .cv-cross::after {
+  background: rgba(15, 23, 42, 0.55);
+}
+
+[data-surface-theme="light"] .cv-tag {
+  background: rgba(255, 255, 255, 0.96);
+  border-color: #CBD5E1;
+  color: #0F172A;
+  box-shadow: 0 8px 20px -8px rgba(15, 23, 42, 0.22);
+}
+
+[data-surface-theme="light"] .cv-tag-name {
+  color: #0F172A;
+}
+
+[data-surface-theme="light"] .cv-tag-meta {
+  color: #1D4ED8;
+}
+
+[data-surface-theme="light"] .cv-sub {
+  background: rgba(255, 255, 255, 0.94);
+  border-color: #E2E8F0;
+  color: #475569;
+  box-shadow: 0 4px 12px -6px rgba(15, 23, 42, 0.14);
+}
+
 .scroller::-webkit-scrollbar {
   width: 7px;
   height: 7px;
@@ -373,19 +572,98 @@ dialog.tc-dialog::backdrop {
   animation: pulseSoft 1.6s ease-in-out infinite;
 }
 
+/* 方案 A · 12 列通栏多智能体实时协作剧场纯 GPU 动效 */
+@keyframes tcFlowDash {
+  from {
+    stroke-dashoffset: 24;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes tcFlowDashReverse {
+  from {
+    stroke-dashoffset: 0;
+  }
+  to {
+    stroke-dashoffset: 24;
+  }
+}
+
+@keyframes tcNodeSweep {
+  0% {
+    transform: translate3d(-100%, 0, 0);
+  }
+  100% {
+    transform: translate3d(320%, 0, 0);
+  }
+}
+
+@keyframes tcTickerEnter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.tc-flow-dash {
+  animation: tcFlowDash 0.9s linear infinite;
+}
+
+.tc-flow-dash-reverse {
+  animation: tcFlowDashReverse 1.05s linear infinite;
+}
+
+.tc-node-sweep {
+  animation: tcNodeSweep 1.65s var(--ease-out-ui) infinite;
+  will-change: transform;
+}
+
+.tc-ticker-enter {
+  animation: tcTickerEnter 220ms var(--ease-out-ui) both;
+}
+
 /* 遵循 STANDARDS.md §一.7：减弱不是粗暴归零，关闭位移/缩放/脉冲，保留透明度与色彩过渡 */
 @media (prefers-reduced-motion: reduce) {
   .pulse-dot,
-  .tc-page-in {
+  .tc-page-in,
+  .panel-swap,
+  .tc-flow-dash,
+  .tc-flow-dash-reverse,
+  .tc-node-sweep,
+  .tc-ticker-enter {
     animation: none !important;
+  }
+
+  .shared-3d-stage.is-morphing {
+    transition: opacity 150ms ease !important;
+  }
+
+  .press-btn {
+    transition: background-color var(--dur-fast) ease,
+      border-color var(--dur-fast) ease,
+      color var(--dur-fast) ease !important;
   }
 
   .press-btn:active:not(:disabled) {
     transform: none !important;
   }
 
+  .transition-transform,
+  [class*="transition-transform"] {
+    transition-property: opacity, color, background-color, border-color !important;
+    transition-duration: 120ms !important;
+  }
+
   dialog.tc-dialog[open],
-  dialog.tc-dialog.closing {
+  dialog.tc-dialog.closing,
+  dialog.tc-fullscreen-dialog[open],
+  dialog.tc-fullscreen-dialog.closing {
     transform: none !important;
     transition: opacity 120ms ease !important;
   }

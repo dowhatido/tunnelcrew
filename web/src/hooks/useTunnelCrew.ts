@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  analyzeDemoPhoto,
   analyzeUploadedPhoto,
   archiveRun,
   cancelRun,
@@ -23,7 +22,6 @@ import type {
   ArtifactMeta,
   CompareRunsResponse,
   DatasetSummary,
-  DemoPhotoItem,
   DiffResponse,
   EvalResultBundle,
   GradeFilter,
@@ -43,29 +41,36 @@ import type {
 } from '../types';
 
 export type MainPage = 'workbench' | 'report' | 'tools';
+export type AppMode = 'landing' | 'app';
+
+function resolveAppModeFromLocation(): AppMode {
+  if (typeof window === 'undefined') return 'app';
+  const pathname = window.location.pathname || '/';
+  if (pathname === '/app' || pathname.startsWith('/app/')) return 'app';
+  const params = new URLSearchParams(window.location.search);
+  if (params.has('preset') || params.has('run') || params.has('tab')) return 'app';
+  return 'landing';
+}
+
+function scrollWindowToTop() {
+  if (typeof window !== 'undefined') {
+    window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+  }
+}
 
 function parseMainPage(raw: string | null): MainPage | null {
   if (raw === 'workbench' || raw === 'report' || raw === 'tools') return raw;
   return null;
 }
 
-function findBestPresetRun(runs: RunSummary[], datasetId: string): RunSummary | null {
-  return (
-    runs.find(
-      (r) => r.dataset_id === datasetId && r.status === 'DELIVERED' && (r.rounds > 1 || r.is_preset)
-    ) ??
-    runs.find((r) => r.dataset_id === datasetId && r.status === 'DELIVERED') ??
-    null
-  );
-}
-
 export function useTunnelCrew() {
+  const [appMode, setAppModeState] = useState<AppMode>(() => resolveAppModeFromLocation());
   const [activePage, setActivePageState] = useState<MainPage>('workbench');
+  const [surfaceTheme, setSurfaceTheme] = useState<'light' | 'dark'>('light');
 
   // 基础数据
   const [datasets, setDatasets] = useState<DatasetSummary[]>([]);
   const [selectedDatasetId, setSelectedDatasetId] = useState<string>('photo_only_clean');
-  const [demoPhotos] = useState<DemoPhotoItem[]>([]);
   const [runs, setRuns] = useState<RunSummary[]>([]);
   const [rules, setRules] = useState<RulesResponse | null>(null);
   const [providers, setProviders] = useState<ProvidersResponse | null>(null);
@@ -99,6 +104,7 @@ export function useTunnelCrew() {
   const [filterGrade, setFilterGrade] = useState<GradeFilter>('all');
   const [selectedRingId, setSelectedRingId] = useState<number | null>(122);
   const [selectedTraceId, setSelectedTraceId] = useState<string | null>(null);
+  const [traceOpenNonce, setTraceOpenNonce] = useState<number>(0);
   const [resetCameraNonce, setResetCameraNonce] = useState<number>(0);
   const [focusRingNonce, setFocusRingNonce] = useState<number>(0);
   const [fullscreen3D, setFullscreen3D] = useState<boolean>(false);
@@ -112,32 +118,45 @@ export function useTunnelCrew() {
 
   const streamUnsubRef = useRef<(() => void) | null>(null);
   const initDoneRef = useRef<boolean>(false);
+  const analyzingCountRef = useRef<number>(0);
+  const startRunInFlightRef = useRef<boolean>(false);
 
   const syncUrlParams = useCallback(
     (
-      next: { tab?: MainPage; run?: string | null; ring?: number | null },
+      next: { mode?: AppMode; tab?: MainPage; run?: string | null; ring?: number | null },
       push = false
     ) => {
       if (typeof window === 'undefined' || !initDoneRef.current) return;
+      const targetMode = next.mode ?? appMode;
       const url = new URL(window.location.href);
-      // 保留版本参数 v，更新业务深链参数
-      if (next.tab && next.tab !== 'workbench') {
-        url.searchParams.set('tab', next.tab);
-      } else {
+
+      if (targetMode === 'landing') {
+        url.pathname = '/';
         url.searchParams.delete('tab');
-      }
-      if (next.run) {
-        url.searchParams.set('run', next.run);
-        url.searchParams.delete('preset');
-      } else {
         url.searchParams.delete('run');
         url.searchParams.delete('preset');
-      }
-      if (next.ring != null && next.run) {
-        url.searchParams.set('ring', String(next.ring));
-      } else {
         url.searchParams.delete('ring');
+      } else {
+        url.pathname = '/app/';
+        if (next.tab && next.tab !== 'workbench') {
+          url.searchParams.set('tab', next.tab);
+        } else {
+          url.searchParams.delete('tab');
+        }
+        if (next.run) {
+          url.searchParams.set('run', next.run);
+          url.searchParams.delete('preset');
+        } else {
+          url.searchParams.delete('run');
+          url.searchParams.delete('preset');
+        }
+        if (next.ring != null && next.run) {
+          url.searchParams.set('ring', String(next.ring));
+        } else {
+          url.searchParams.delete('ring');
+        }
       }
+
       const nextHref = `${url.pathname}${url.search}${url.hash}`;
       const curHref = `${window.location.pathname}${window.location.search}${window.location.hash}`;
       if (nextHref !== curHref) {
@@ -145,16 +164,17 @@ export function useTunnelCrew() {
         else window.history.replaceState(null, '', nextHref);
       }
     },
-    []
+    [appMode]
   );
 
-  // 切页时自动清理前页遗留的错误/状态条，防止提示条跨页跟随干扰
+  // 切页时自动清理前页遗留的错误/状态条，并回到页面顶部
   const setActivePage = useCallback(
     (page: MainPage) => {
       setActivePageState(page);
       setBannerError(null);
       setBannerInfo(null);
-      syncUrlParams({ tab: page, run: activeRunId, ring: selectedRingId }, true);
+      syncUrlParams({ mode: 'app', tab: page, run: activeRunId, ring: selectedRingId }, true);
+      scrollWindowToTop();
     },
     [activeRunId, selectedRingId, syncUrlParams]
   );
@@ -188,7 +208,7 @@ export function useTunnelCrew() {
     async (
       runId: string,
       opts?: { switchDataset?: boolean; markPreview?: boolean; preferredRing?: number | null }
-    ) => {
+    ): Promise<RunDetailResponse | null> => {
       try {
         const [detail, trace, diff] = await Promise.all([
           fetchRunDetail(runId),
@@ -199,7 +219,9 @@ export function useTunnelCrew() {
         setTraceData(trace);
         setDiffData(diff);
         setActiveRunId(runId);
-        setRunStatus(detail.run.status || 'DELIVERED');
+        if (detail.run.status) {
+          setRunStatus(detail.run.status);
+        }
         if (opts?.markPreview !== undefined) {
           setIsArchivedPreview(opts.markPreview);
         }
@@ -222,7 +244,7 @@ export function useTunnelCrew() {
           preferred != null && detail.result?.ring_results?.some((r) => r.ring_id === preferred);
         if (hasPreferred && preferred != null) {
           setSelectedRingId(preferred);
-          setSelectedTraceId(`ring_${preferred}`);
+          setSelectedTraceId(`ring:${preferred}`);
           setFocusRingNonce((n) => n + 1);
         } else {
           const firstG5 = detail.result?.ring_results?.find((r) => r.thir === 5);
@@ -230,7 +252,7 @@ export function useTunnelCrew() {
           const pickedRing = firstG5?.ring_id ?? firstAny?.ring_id ?? null;
           if (pickedRing != null) {
             setSelectedRingId(pickedRing);
-            setSelectedTraceId(`ring_${pickedRing}`);
+            setSelectedTraceId(`ring:${pickedRing}`);
           }
         }
 
@@ -241,8 +263,10 @@ export function useTunnelCrew() {
           for (const r of rings) if (typeof r === 'number' && !anom.includes(r)) anom.push(r);
         }
         setAnomalyRings(anom);
+        return detail;
       } catch (err) {
         setBannerError(err instanceof Error ? err.message : '读取评估详情失败');
+        return null;
       }
     },
     []
@@ -292,24 +316,34 @@ export function useTunnelCrew() {
   );
 
   const attachLiveRunStream = useCallback(
-    (runId: string) => {
+    (runId: string, lastEventId?: number) => {
       closeActiveStream();
       setIsReplaying(false);
-      const unsub = subscribeEventStream(getRunEventsUrl(runId), {
+      const unsub = subscribeEventStream(getRunEventsUrl(runId, lastEventId), {
+        initialLastEventId: lastEventId,
         onEvent: handleIncomingEvent,
         onDone: () => {
           void refreshRunsList();
         },
         onError: (msg) => {
-          setBannerInfo(msg);
+          // 退避重连耗尽后回查服务端真实快照对账，防止前端假卡死
+          void loadRunFullArtifacts(runId, { switchDataset: false, markPreview: false }).then(
+            (detail) => {
+              const st = detail?.run?.status ?? '';
+              if (!detail || !['DELIVERED', 'FAILED', 'CANCELLED'].includes(st)) {
+                setBannerInfo(msg);
+              }
+            }
+          );
+          void refreshRunsList();
         },
       });
       streamUnsubRef.current = unsub;
     },
-    [closeActiveStream, handleIncomingEvent, refreshRunsList]
+    [closeActiveStream, handleIncomingEvent, loadRunFullArtifacts, refreshRunsList]
   );
 
-  // 初始化加载 + URL 深链解析（?preset=case1_cecs81|case2_shanghai582 & ?run= & ?tab= & ?ring=）
+  // 初始化加载 + URL 深链解析 + 刷新自动恢复运行中任务
   useEffect(() => {
     let mounted = true;
     (async () => {
@@ -326,43 +360,59 @@ export function useTunnelCrew() {
         setRules(rulesResp);
         setProviders(provResp);
 
+        const initialMode = resolveAppModeFromLocation();
+        setAppModeState(initialMode);
+
         const params = new URLSearchParams(window.location.search);
         const tabParam = parseMainPage(params.get('tab'));
         const runParam = params.get('run');
-        const presetParam = params.get('preset');
         const ringParamRaw = params.get('ring');
         const preferredRing = ringParamRaw && /^\d+$/.test(ringParamRaw) ? Number(ringParamRaw) : null;
 
         let targetRunId: string | null = null;
-        if (runParam && runsResp.runs.some((r) => r.run_id === runParam)) {
+        if (
+          initialMode === 'app' &&
+          runParam &&
+          runsResp.runs.some((r) => r.run_id === runParam && !r.is_preset)
+        ) {
           targetRunId = runParam;
-        } else if (presetParam) {
-          const matched = findBestPresetRun(runsResp.runs, presetParam);
-          if (matched) targetRunId = matched.run_id;
+        } else if (initialMode === 'app' && runsResp.active_run_id) {
+          targetRunId = runsResp.active_run_id;
         }
 
         if (targetRunId) {
-          await loadRunFullArtifacts(targetRunId, {
+          const detail = await loadRunFullArtifacts(targetRunId, {
             switchDataset: true,
             markPreview: true,
             preferredRing,
           });
-          if (mounted && tabParam) {
+          if (!mounted) return;
+          const st = detail?.run?.status ?? '';
+          const isTerminal = ['DELIVERED', 'FAILED', 'CANCELLED', 'IDLE'].includes(st);
+          if (detail && st && !isTerminal) {
+            setIsArchivedPreview(false);
+            const lastSeq = (detail.events ?? []).reduce(
+              (maxSeq, ev) => (typeof ev.seq === 'number' && ev.seq > maxSeq ? ev.seq : maxSeq),
+              0
+            );
+            attachLiveRunStream(targetRunId, lastSeq);
+          }
+          if (tabParam) {
             setActivePageState(tabParam);
           }
         } else {
-          // 默认无参进入纯净「现场实拍影像独立评估」准备态
-          const targetDs =
-            (presetParam && dsList.find((d) => d.dataset_id === presetParam)) ||
-            dsList.find((d) => d.dataset_id === 'photo_only_clean') ||
-            dsList[0];
-          if (targetDs) {
-            setSelectedDatasetId(targetDs.dataset_id);
+          // 统一进入纯净文件夹上传就绪态（绝不自动加载预置考卷）
+          const cleanTemplate =
+            dsList.find((d) => d.dataset_id === 'photo_only_clean') ??
+            dsList.find((d) => !d.is_builtin) ??
+            null;
+          if (cleanTemplate) {
+            setSelectedDatasetId(cleanTemplate.dataset_id);
             setSelectedRingId(
-              preferredRing ?? targetDs.all_rings?.[7] ?? targetDs.all_rings?.[0] ?? null
+              preferredRing ?? cleanTemplate.all_rings?.[0] ?? null
             );
           }
-          if (tabParam) {
+          if (mounted && initialMode === 'app' && tabParam) {
             setActivePageState(tabParam);
           }
         }
@@ -384,11 +434,17 @@ export function useTunnelCrew() {
       mounted = false;
       closeActiveStream();
     };
-  }, [closeActiveStream, loadRunFullArtifacts]);
+  }, [attachLiveRunStream, closeActiveStream, loadRunFullArtifacts]);
 
-  // 支持浏览器前进/后退
+  // 支持浏览器前进/后退（含 / 落地页 <-> /app/ 工作台无刷新切换）
   useEffect(() => {
     const onPopState = () => {
+      const nextMode = resolveAppModeFromLocation();
+      setAppModeState(nextMode);
+      if (nextMode === 'landing') {
+        scrollWindowToTop();
+        return;
+      }
       const params = new URLSearchParams(window.location.search);
       const tabParam = parseMainPage(params.get('tab')) ?? 'workbench';
       const runParam = params.get('run');
@@ -401,6 +457,7 @@ export function useTunnelCrew() {
         setRunDetail(null);
         setRunStatus('IDLE');
       }
+      scrollWindowToTop();
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
@@ -409,8 +466,11 @@ export function useTunnelCrew() {
   // 同步当前状态至 URL（刷新不丢报告与归档）
   useEffect(() => {
     if (!initDoneRef.current) return;
-    syncUrlParams({ tab: activePage, run: activeRunId, ring: selectedRingId }, false);
-  }, [activePage, activeRunId, selectedRingId, syncUrlParams]);
+    syncUrlParams(
+      { mode: appMode, tab: activePage, run: activeRunId, ring: selectedRingId },
+      false
+    );
+  }, [activePage, activeRunId, appMode, selectedRingId, syncUrlParams]);
 
   const resetRunView = useCallback(
     (opts?: { clearPhotos?: boolean }) => {
@@ -434,7 +494,6 @@ export function useTunnelCrew() {
     [closeActiveStream]
   );
 
-  // 切换算例时清理旧照片，若停留在评估报告空态自动回到工作台准备页
   const handleSelectDataset = useCallback(
     (dsId: string) => {
       resetRunView({ clearPhotos: true });
@@ -478,35 +537,6 @@ export function useTunnelCrew() {
     [resetRunView]
   );
 
-  const handleMountDemoPhoto = useCallback(
-    async (demo: DemoPhotoItem) => {
-      setAnalyzingPhoto(true);
-      setBannerError(null);
-      try {
-        const ds = datasets.find((d) => d.dataset_id === selectedDatasetId);
-        const safeRing =
-          ds && ds.all_rings.includes(demo.demo_ring_id)
-            ? demo.demo_ring_id
-            : ds?.all_rings?.[Math.min(22, (ds.all_rings.length || 1) - 1)] ?? demo.demo_ring_id;
-        const ev = await analyzeDemoPhoto({
-          demo_photo_id: demo.photo_id,
-          ring_id: safeRing,
-          block_id: demo.segment_code,
-          mm_per_pixel: demo.mm_per_pixel,
-        });
-        setVisionItems((prev) => [ev, ...prev.filter((x) => x.photo_id !== ev.photo_id)]);
-        setSelectedPhotoId(ev.photo_id);
-        setSelectedRingId(ev.ring_id);
-        setBannerInfo(`已挂载现场照片「${demo.title_zh}」（第 ${ev.ring_id} 环），启动诊断后将自动进入识别与确认。`);
-      } catch (err) {
-        setBannerError(err instanceof Error ? err.message : '病害照片分析失败');
-      } finally {
-        setAnalyzingPhoto(false);
-      }
-    },
-    [datasets, selectedDatasetId]
-  );
-
   const handleUploadPhoto = useCallback(
     async (
       file: File,
@@ -514,6 +544,7 @@ export function useTunnelCrew() {
       blockId: string,
       mmPerPixel: number | null
     ): Promise<VisionEvidence | null> => {
+      analyzingCountRef.current += 1;
       setAnalyzingPhoto(true);
       setBannerError(null);
       try {
@@ -522,17 +553,19 @@ export function useTunnelCrew() {
           ring_id: ringId,
           block_id: blockId,
           mm_per_pixel: mmPerPixel,
+          auto_accept: true,
         });
         setVisionItems((prev) => [ev, ...prev.filter((x) => x.photo_id !== ev.photo_id)]);
         setSelectedPhotoId(ev.photo_id);
         setSelectedRingId(ev.ring_id);
-        setBannerInfo(`已挂载自定义照片（第 ${ev.ring_id} 环 ${ev.block_id} 块）。`);
+        setBannerInfo(`已完成现场照片识别并自动通过（第 ${ev.ring_id} 环 ${ev.block_id} 块）。`);
         return ev;
       } catch (err) {
         setBannerError(err instanceof Error ? err.message : '上传照片识别失败');
         return null;
       } finally {
-        setAnalyzingPhoto(false);
+        analyzingCountRef.current = Math.max(0, analyzingCountRef.current - 1);
+        setAnalyzingPhoto(analyzingCountRef.current > 0);
       }
     },
     []
@@ -553,16 +586,17 @@ export function useTunnelCrew() {
 
   const handleStartRun = useCallback(
     async (overrideFaultMode?: string, overridePhotoIds?: string[], overrideDatasetId?: string) => {
+      if (startRunInFlightRef.current) return;
       const mode = overrideFaultMode ?? faultMode;
       const targetDsId = overrideDatasetId ?? selectedDatasetId;
       const photoIds = overridePhotoIds ?? visionItems.map((v) => v.photo_id);
       if (targetDsId === 'photo_only_clean' && photoIds.length === 0) {
-        setBannerError('请先拖入现场病害照片或检测数据表，或点击下方标准算例按钮进行验算体验。');
+        setBannerError('请先选择并上传包含检测台账与现场照片的测试集文件夹。');
         return;
       }
+      startRunInFlightRef.current = true;
       if (overrideDatasetId) {
         setSelectedDatasetId(overrideDatasetId);
-        // 切换至标准基准算例且显式不带照片时，清空先前实拍照片防串台
         if (overridePhotoIds && overridePhotoIds.length === 0) {
           setVisionItems([]);
           setSelectedPhotoId(null);
@@ -588,6 +622,7 @@ export function useTunnelCrew() {
           rules_version: rules?.version,
           photo_ids: photoIds,
           fault_mode: mode,
+          auto_accept_vision: true,
         });
         setActiveRunId(created.run_id);
         setRunStatus(created.status || 'QUEUED');
@@ -596,6 +631,8 @@ export function useTunnelCrew() {
       } catch (err) {
         setRunStatus('IDLE');
         setBannerError(err instanceof Error ? err.message : '启动诊断失败');
+      } finally {
+        startRunInFlightRef.current = false;
       }
     },
     [
@@ -609,26 +646,35 @@ export function useTunnelCrew() {
     ]
   );
 
-  const handleQuickDemoWithPhoto = useCallback(async () => {
-    await handleStartRun('none', [], 'case1_cecs81');
-  }, [handleStartRun]);
-
   const handleCancelRun = useCallback(async () => {
     if (!activeRunId) return;
-    try {
-      await cancelRun(activeRunId);
+    // 彻底分离「停止回放」与「取消运行」：回放态绝不调用后端 /cancel，绝不覆盖原 DELIVERED 终态
+    if (isReplaying || runStatus === 'REPLAYING') {
       closeActiveStream();
-      setRunStatus('CANCELLED');
+      setIsReplaying(false);
+      setBannerError(null);
+      setBannerInfo('已停止协作过程回放，已恢复该次评估的完整结果。');
+      await loadRunFullArtifacts(activeRunId, { switchDataset: false, markPreview: true });
+      return;
+    }
+    try {
+      const res = await cancelRun(activeRunId);
+      closeActiveStream();
+      if (res?.status) {
+        setRunStatus(res.status);
+      }
+      await loadRunFullArtifacts(activeRunId, { switchDataset: false, markPreview: false });
       setBannerInfo('已手动终止本次评估。');
       void refreshRunsList();
     } catch (err) {
       setBannerError(err instanceof Error ? err.message : '终止任务失败');
     }
-  }, [activeRunId, closeActiveStream, refreshRunsList]);
+  }, [activeRunId, closeActiveStream, isReplaying, loadRunFullArtifacts, refreshRunsList, runStatus]);
 
   const handleStartReplay = useCallback(
     (runId: string, speed?: ReplaySpeed) => {
       const sp = speed ?? replaySpeed;
+      if (speed) setReplaySpeed(speed);
       closeActiveStream();
       setActivePageState('workbench');
       setActiveRunId(runId);
@@ -639,18 +685,22 @@ export function useTunnelCrew() {
       setLiveRingGrades([]);
       setAnomalyRings([]);
       setBannerError(null);
-      setBannerInfo('正在回放本次多智能体协作与查错重算全过程。');
+      setBannerInfo(
+        sp === 'instant'
+          ? '正在快速回放本次多智能体协作全过程...'
+          : `正在以 ${sp}x 倍速回放本次多智能体协作与查错重算全过程。`
+      );
       const unsub = subscribeEventStream(getRunReplayUrl(runId, sp), {
         onEvent: handleIncomingEvent,
         onDone: () => setIsReplaying(false),
-        onError: (msg) => {
+        onError: () => {
           setIsReplaying(false);
-          setBannerInfo(msg);
+          void loadRunFullArtifacts(runId, { switchDataset: false, markPreview: true });
         },
       });
       streamUnsubRef.current = unsub;
     },
-    [closeActiveStream, handleIncomingEvent, replaySpeed]
+    [closeActiveStream, handleIncomingEvent, loadRunFullArtifacts, replaySpeed]
   );
 
   const handleConfirmPhotoDecision = useCallback(
@@ -704,11 +754,54 @@ export function useTunnelCrew() {
       setBannerError(null);
       setBannerInfo(null);
       await loadRunFullArtifacts(runId, { switchDataset: true, markPreview: true });
+      setAppModeState('app');
       setActivePageState('workbench');
-      syncUrlParams({ tab: 'workbench', run: runId }, true);
+      syncUrlParams({ mode: 'app', tab: 'workbench', run: runId }, true);
+      scrollWindowToTop();
     },
     [closeActiveStream, loadRunFullArtifacts, syncUrlParams]
   );
+
+  // 从落地页无刷新丝滑进入工作台（始终进入纯净文件夹上传就绪态，或保留当前已上传诊断结果）
+  const enterWorkbench = useCallback(
+    async (opts?: { preset?: string; tab?: MainPage; ring?: number }) => {
+      const targetTab: MainPage = opts?.tab ?? 'workbench';
+      setBannerError(null);
+      setBannerInfo(null);
+      setAppModeState('app');
+      setActivePageState(targetTab);
+
+      const hasUserRun = Boolean(activeRunId && !runDetail?.run?.is_preset);
+      const nextRunId = hasUserRun ? activeRunId : null;
+      const nextRing = hasUserRun ? (opts?.ring ?? selectedRingId) : null;
+
+      if (!hasUserRun && activeRunId) {
+        resetRunView({ clearPhotos: false });
+        setSelectedDatasetId('photo_only_clean');
+      } else if (hasUserRun && opts?.ring != null) {
+        setSelectedRingId(opts.ring);
+        setSelectedTraceId(`ring:${opts.ring}`);
+        setFocusRingNonce((n) => n + 1);
+      }
+
+      syncUrlParams(
+        { mode: 'app', tab: targetTab, run: nextRunId, ring: nextRing },
+        true
+      );
+      scrollWindowToTop();
+    },
+    [activeRunId, resetRunView, runDetail?.run?.is_preset, selectedRingId, syncUrlParams]
+  );
+
+  // 点击工作台品牌标识无刷新返回冷白落地页（触发共享 3D 反向形变）
+  const returnToLanding = useCallback(() => {
+    setBannerError(null);
+    setBannerInfo(null);
+    setFullscreen3D(false);
+    setAppModeState('landing');
+    syncUrlParams({ mode: 'landing' }, true);
+    scrollWindowToTop();
+  }, [syncUrlParams]);
 
   const handleArchiveToggle = useCallback(
     async (runId: string, archived: boolean) => {
@@ -735,9 +828,24 @@ export function useTunnelCrew() {
 
   const handleFocusRing = useCallback((ringId: number) => {
     setSelectedRingId(ringId);
-    setSelectedTraceId(`ring_${ringId}`);
+    setSelectedTraceId(`ring:${ringId}`);
     setFocusRingNonce((n) => n + 1);
   }, []);
+
+  // 从工作台单环详情直达报告页并自动打开该环的四级溯源（国标条文 + 源码行 + 复核记录）
+  const handleOpenRingTrace = useCallback(
+    (ringId: number) => {
+      setSelectedRingId(ringId);
+      setSelectedTraceId(`ring:${ringId}`);
+      setTraceOpenNonce((n) => n + 1);
+      setBannerError(null);
+      setBannerInfo(null);
+      setActivePageState('report');
+      syncUrlParams({ mode: 'app', tab: 'report', run: activeRunId, ring: ringId }, true);
+      scrollWindowToTop();
+    },
+    [activeRunId, syncUrlParams]
+  );
 
   // 从评估报告点击“在三维中定位第 X 环”时，强制切回三维混合视图并聚焦
   const handleJumpToRingFromReport = useCallback(
@@ -745,35 +853,93 @@ export function useTunnelCrew() {
       setViewMode((prev) => (prev === 'unfold2d' ? 'hybrid' : prev));
       setActivePageState('workbench');
       handleFocusRing(ringId);
-      syncUrlParams({ tab: 'workbench', run: activeRunId, ring: ringId }, true);
+      syncUrlParams({ mode: 'app', tab: 'workbench', run: activeRunId, ring: ringId }, true);
+      scrollWindowToTop();
     },
     [activeRunId, handleFocusRing, syncUrlParams]
   );
 
   const handleNewDiagnosis = useCallback(() => {
+    const isLiveBackendRunning =
+      Boolean(activeRunId) &&
+      !isReplaying &&
+      !['IDLE', 'DELIVERED', 'FAILED', 'CANCELLED', 'REPLAYING'].includes(runStatus);
+    if (isLiveBackendRunning && activeRunId) {
+      void cancelRun(activeRunId).catch(() => {});
+    }
     resetRunView({ clearPhotos: true });
     setSelectedDatasetId('photo_only_clean');
+    setFilterGrade('all');
+    setFaultMode('none');
     setSelectedRingId(8);
+    setAppModeState('app');
     setActivePageState('workbench');
     setBannerError(null);
     setBannerInfo(null);
-    syncUrlParams({ tab: 'workbench', run: null, ring: null }, true);
-  }, [resetRunView, syncUrlParams]);
+    syncUrlParams({ mode: 'app', tab: 'workbench', run: null, ring: null }, true);
+    scrollWindowToTop();
+  }, [activeRunId, isReplaying, resetRunView, runStatus, syncUrlParams]);
 
-  // 派生状态
-  const currentDataset = useMemo(
-    () => datasets.find((d) => d.dataset_id === selectedDatasetId) ?? datasets[0] ?? null,
-    [datasets, selectedDatasetId]
+  const handleRetryCurrentRun = useCallback(async () => {
+    const runDsId = runDetail?.run?.dataset_id;
+    const targetDsId =
+      selectedDatasetId && selectedDatasetId !== 'photo_only_clean'
+        ? selectedDatasetId
+        : runDsId && runDsId !== 'photo_only_clean'
+          ? runDsId
+          : selectedDatasetId;
+    const fallbackItems = runDetail?.vision_items ?? runDetail?.run?.vision_items ?? [];
+    const activeItems = visionItems.length > 0 ? visionItems : fallbackItems;
+    const photoIds = activeItems.map((v) => v.photo_id);
+
+    if ((!targetDsId || targetDsId === 'photo_only_clean') && photoIds.length === 0) {
+      handleNewDiagnosis();
+      return;
+    }
+
+    const isLiveBackendRunning =
+      Boolean(activeRunId) &&
+      !isReplaying &&
+      !['IDLE', 'DELIVERED', 'FAILED', 'CANCELLED', 'REPLAYING'].includes(runStatus);
+    if (isLiveBackendRunning && activeRunId) {
+      await cancelRun(activeRunId).catch(() => {});
+    }
+
+    setFaultMode('none');
+    if (activeItems.length > 0 && visionItems.length === 0) {
+      setVisionItems(activeItems);
+    }
+    await handleStartRun('none', photoIds, targetDsId);
+  }, [
+    activeRunId,
+    handleNewDiagnosis,
+    handleStartRun,
+    isReplaying,
+    runDetail,
+    runStatus,
+    selectedDatasetId,
+    visionItems,
+  ]);
+
+  // 派生状态（严格过滤内置预置考卷，仅向前端暴露用户上传数据集与用户诊断记录）
+  const visibleDatasets = useMemo(
+    () => datasets.filter((d) => !d.is_builtin || d.dataset_id === 'photo_only_clean'),
+    [datasets]
   );
 
-  const presetRun81 = useMemo(() => findBestPresetRun(runs, 'case1_cecs81'), [runs]);
-  const presetRun582 = useMemo(() => findBestPresetRun(runs, 'case2_shanghai582'), [runs]);
+  const visibleRuns = useMemo(
+    () => runs.filter((r) => !r.is_preset),
+    [runs]
+  );
 
-  const availablePresetForDataset = useMemo(() => {
-    if (runDetail?.result) return null;
-    const lookupDs = selectedDatasetId === 'photo_only_clean' ? 'case1_cecs81' : selectedDatasetId;
-    return findBestPresetRun(runs, lookupDs);
-  }, [runDetail?.result, runs, selectedDatasetId]);
+  const currentDataset = useMemo(
+    () =>
+      visibleDatasets.find((d) => d.dataset_id === selectedDatasetId) ??
+      datasets.find((d) => d.dataset_id === selectedDatasetId) ??
+      visibleDatasets.find((d) => d.dataset_id === 'photo_only_clean') ??
+      null,
+    [datasets, selectedDatasetId, visibleDatasets]
+  );
 
   const resultBundle: EvalResultBundle | null = runDetail?.result ?? null;
   const ringResults = resultBundle?.ring_results ?? [];
@@ -817,25 +983,40 @@ export function useTunnelCrew() {
   );
 
   const activeTraceEntry: TraceEntry | null = useMemo(() => {
-    if (!traceData?.traces) return null;
-    if (selectedTraceId && traceData.traces[selectedTraceId]) {
-      return traceData.traces[selectedTraceId];
+    const traces = traceData?.traces;
+    if (!traces) return null;
+    if (selectedTraceId) {
+      if (traces[selectedTraceId]) return traces[selectedTraceId];
+      if (selectedTraceId.startsWith('ring:')) {
+        const legacyKey = `ring_${selectedTraceId.slice(5)}`;
+        if (traces[legacyKey]) return traces[legacyKey];
+      } else if (selectedTraceId.startsWith('ring_')) {
+        const canonicalKey = `ring:${selectedTraceId.slice(5)}`;
+        if (traces[canonicalKey]) return traces[canonicalKey];
+      }
     }
-    if (selectedRingId && traceData.traces[`ring_${selectedRingId}`]) {
-      return traceData.traces[`ring_${selectedRingId}`];
+    if (selectedRingId != null) {
+      const byRing = traces[`ring:${selectedRingId}`] ?? traces[`ring_${selectedRingId}`];
+      if (byRing) return byRing;
     }
-    const keys = Object.keys(traceData.traces);
-    return keys.length ? traceData.traces[keys[0]] : null;
+    const keys = Object.keys(traces);
+    return keys.length ? traces[keys[0]] : null;
   }, [selectedRingId, selectedTraceId, traceData]);
 
   return {
+    appMode,
+    enterWorkbench,
+    returnToLanding,
+    surfaceTheme,
+    setSurfaceTheme,
     activePage,
     setActivePage,
     datasets,
+    visibleDatasets,
     currentDataset,
     selectedDatasetId,
-    demoPhotos,
     runs,
+    visibleRuns,
     rules,
     providers,
     activeRunId,
@@ -880,6 +1061,7 @@ export function useTunnelCrew() {
     selectedRingResult,
     selectedTraceId,
     setSelectedTraceId,
+    traceOpenNonce,
     activeTraceEntry,
     resetCameraNonce,
     triggerResetCamera: () => setResetCameraNonce((n) => n + 1),
@@ -895,25 +1077,22 @@ export function useTunnelCrew() {
     bannerInfo,
     setBannerInfo,
     loadingInit,
-    availablePresetForDataset,
-    presetRun81,
-    presetRun582,
     handleSelectDataset,
     handleUploadDataset,
-    handleMountDemoPhoto,
     handleUploadPhoto,
     handleRemovePhoto,
     handleClearPhotos,
     handleStartRun,
-    handleQuickDemoWithPhoto,
     handleCancelRun,
     handleStartReplay,
     handleConfirmPhotoDecision,
     handleOpenHistoryRun,
     handleNewDiagnosis,
+    handleRetryCurrentRun,
     handleArchiveToggle,
     handleCompareRuns,
     handleFocusRing,
+    handleOpenRingTrace,
     handleJumpToRingFromReport,
     refreshProviders,
     refreshRunsList,

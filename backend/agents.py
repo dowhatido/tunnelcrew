@@ -336,19 +336,46 @@ def build_deterministic_report(
         )
 
     high_risk_rings = [r for r in result.get("ring_results") or [] if r["thir"] >= 4][:15]
-    high_ring_lines = [
-        f"- 第 {r['ring_id']} 环：THIR = {r['thir']} 级（{r['formula']}）"
-        for r in high_risk_rings
-    ] or ["- 本区间未检出 4 级及以上高危管片环。"]
+
+    def _format_high_ring_line(r: dict[str, Any]) -> str:
+        grade = int(r.get("thir", 1))
+        grade_hint = "需立即安排大修加固" if grade >= 5 else "需尽快开展专项整治"
+        redline_tag = " · 触发第 5.0.12 条安全红线" if r.get("redline_triggered") else ""
+        return f"- 第 {r['ring_id']} 环：单环综合健康 {grade} 级（{grade_hint}）{redline_tag}"
+
+    high_ring_lines = [_format_high_ring_line(r) for r in high_risk_rings] or [
+        "- 本区间未检出 4 级及以上高危管片环。"
+    ]
+
+    def _format_photo_measurement(p: dict[str, Any]) -> str:
+        meas = p.get("measurements") or {}
+        parts: list[str] = []
+        if meas.get("width_mm") is not None:
+            parts.append(f"最大缝宽 {float(meas['width_mm']):.2f} mm")
+        if meas.get("area_m2") is not None:
+            parts.append(f"病害面积 {float(meas['area_m2']):.3f} m²")
+        if meas.get("diameter_mm") is not None:
+            parts.append(f"等效直径 {float(meas['diameter_mm']):.1f} mm")
+        if meas.get("length_m") is not None and not parts:
+            parts.append(f"延展长度 {float(meas['length_m']):.2f} m")
+        if parts:
+            return "实测 " + "，".join(parts)
+        if p.get("defect_type") == "normal":
+            return "管片表面正常无明显病害"
+        if p.get("mm_per_pixel"):
+            return f"已按 {float(p['mm_per_pixel']):g} mm/px 标定比例尺识别"
+        return "已完成病害定位标注"
 
     photo_lines = []
-    for idx, p in enumerate(vision_items, start=1):
-        st_cn = {"CONFIRMED": "人工复核确认入账", "AUTO_ACCEPTED": "门禁自动通过", "REJECTED": "已驳回排除"}.get(
-            p.get("status", ""), p.get("status", "")
-        )
-        code = p.get("ledger_code") or f"P{idx}"
+    for p in vision_items:
+        st_cn = {
+            "CONFIRMED": "人工确认入账",
+            "AUTO_ACCEPTED": "视觉识别入账",
+            "REJECTED": "已驳回排除",
+        }.get(p.get("status", ""), "视觉识别入账")
+        red_tag = " · 触发第 5.0.12 条安全红线" if p.get("redline_flags") else ""
         photo_lines.append(
-            f"- 台账编号 {code}（{p.get('photo_id')}）：第 {p.get('ring_id')} 环 {p.get('block_id')} 块 · {p.get('defect_type_zh', p.get('defect_type'))} · 置信度 {p.get('confidence')} · 状态：{st_cn}"
+            f"- 第 {p.get('ring_id')} 环 {p.get('block_id')} 块 · {p.get('defect_type_zh', p.get('defect_type'))} · {_format_photo_measurement(p)}{red_tag} · {st_cn}"
         )
     if not photo_lines:
         photo_lines.append("- 本次运行未挂载现场病害照片。")
@@ -365,11 +392,11 @@ def build_deterministic_report(
         else ""
     )
     est_note = (
-        f"\n- **数据透明度说明**：{result.get('summary_estimation_note')}。"
+        f"\n        - **数据透明度说明**：{result.get('summary_estimation_note')}。"
         if result.get("summary_estimated") and result.get("summary_estimation_note")
         else ""
     )
-    fallback_banner = "\n> 注：本次报告由确定性锁数模板成稿，所有数值均与独立验算结果 100% 锁死一致。\n" if is_fallback else ""
+    fallback_banner = "\n        > 注：本次报告由确定性锁数模板成稿，所有数值均与独立核对结果 100% 一致。\n" if is_fallback else ""
 
     arbitration_text = (
         llm_arbitration_note.strip()
@@ -377,7 +404,7 @@ def build_deterministic_report(
         else "国标法基于局部单环最不利病害与 5.0.9 连续段合并，直接锁定局部大修范围；TSI 与云-Copula 反映区间均值与多源概率分布。当区间均值指标较优而国标局部已达 4~5 级时，遵循“安全底线从严、养护资金分级精准投放”原则，以国标对策区段指导定点加固，以宏观指标跟踪长期劣化趋势。"
     )
     priority_line = (
-        f"\n- **分阶段精准养护优先排序**：{llm_maintenance_priority.strip()}"
+        f"\n        - **分阶段精准养护优先排序**：{llm_maintenance_priority.strip()}"
         if llm_maintenance_priority and llm_maintenance_priority.strip()
         else ""
     )
@@ -400,12 +427,12 @@ def build_deterministic_report(
         - 数据来源：{dataset_summary.get('source', '工程检测台账')}；数据指纹 `{str(run_meta.get('input_sha256', ''))[:16]}`。
 
         ## 3. 评定依据与规则版本
-        - 国标主体系：《城市轨道交通盾构隧道结构病害检测技术规程》（T/CECS 788-2020），生效规则版本 `{result.get('rules_version')}`。
-        - 交叉对照体系：隧道服役性能指标 TSI（Li et al., TUST 2017 式 21）与云-Copula-证据理论多源融合模型（赵帅同济大学博士论文第 4 章，已修正 En=0.0333 并完整纳入 X5 剥落指标与最差级尾端截断）。
+        - 国标主体系：T/CECS 788-2020 国标法（按最不利单环守住行车安全底线，依据《城市轨道交通盾构隧道结构病害检测技术规程》，生效规则版本 `{result.get('rules_version')}`）。
+        - 交叉对照体系：TSI 服役性能指数（满分 5.0 的区间宏观体检分，依据 Li et al., TUST 2017 式 21）与云-Copula 五维融合（综合裂缝/渗水/变形/错台/剥落计算叠加退化概率，完整纳入剥落面积与极值安全保护）。
 
         ## 4. 检测与评估方法
-        - 采用确定性多智能体编排底座，由规划、编程、归因与报告四个专职角色协同完成：编程智能体依据国标计算库规范独立编写带条款锚点的验算脚本，经静态安全门禁与三重纵深隔离沙箱执行，再由独立确定性基准程序执行三层逐项对拍，100% 通过后锁数成稿。
-        - 涉及现场病害照片时，采用多模态视觉语义判别与 OpenCV 几何测宽双引擎，并对低置信度、无比例尺及安全红线照片强制实施工程师人工复核门禁。
+        - 采用确定性多智能体协作底座，由规划、编程、审查与报告四个专职角色协同完成：编程智能体依据国标规则独立编写带条款锚点的计算脚本，在受限隔离环境中运行，再由独立基准程序逐项核对结果，100% 核对一致后锁定数值成稿。
+        - 涉及现场病害照片时，采用多模态视觉识别与 OpenCV 几何测宽双引擎，自动读取文件夹标定比例尺与环号完成实测换算并入账计算，同时保留完整标注图与安全红线标记供复查。
 
         ## 5. 检测工作量与数据完整性统计
         - 共计录入病害检测记录 {dataset_summary.get('record_count')} 条，覆盖 {result.get('ring_count')} 环。
@@ -418,9 +445,9 @@ def build_deterministic_report(
         ### 6.2 三方法交叉诊断对比与空间粒度仲裁
         | 评价体系 | 评估结论 | 核心数值 | 空间粒度与工程含义 |
         |---|---|---|---|
-        | T/CECS 788-2020 国标法 | 区间综合 {int_lvl} 级 | 5 级环 {cecs.get('grade_5_rings', 0)} 个 / 4 级环 {cecs.get('grade_4_rings', 0)} 个 / 3 级环 {cecs.get('grade_3_rings', 0)} 个 | 单环极值守住行车安全底线 |
-        | TSI 服役性能指标 | {tsi.get('grade_label', '')} | TSI = {tsi.get('tsi')}（收敛 {tsi.get('cave_permille_D')} ‰D） | 区间宏观服役性能筛查{unconv_note} |
-        | 云-Copula-证据理论 | {cc.get('level', '')} 级（{cc.get('level_desc', '')}） | 主隶属度 {top_m:.4f}，融合向量 {fused} | 多指标耦合不确定性刻画 |
+        | T/CECS 788-2020 国标法（按最不利单环守住行车安全底线） | 区间综合 {int_lvl} 级 | 5 级环 {cecs.get('grade_5_rings', 0)} 个 / 4 级环 {cecs.get('grade_4_rings', 0)} 个 / 3 级环 {cecs.get('grade_3_rings', 0)} 个 | 逐环排查最严重病害并合并连续养护区段 |
+        | TSI 服役性能指数（满分 5.0 的区间宏观体检分） | {tsi.get('grade_label', '')} | TSI = {tsi.get('tsi')}（收敛 {tsi.get('cave_permille_D')} ‰D） | 反映全区间整体健康均分，便于统筹养护预算{unconv_note} |
+        | 云-Copula 五维融合（综合裂缝/渗水/变形/错台/剥落计算叠加退化概率） | {cc.get('level', '')} 级（{cc.get('level_desc', '')}） | 判定把握度 {top_m * 100:.1f}% | 刻画多类病害叠加时的综合退化风险 |
 
         - **三方法分歧仲裁**：{arbitration_text}
 
@@ -431,7 +458,7 @@ def build_deterministic_report(
 
         ## 8. 审计元数据与签发栏
         - 运行编号：`{run_meta.get('run_id')}` · 规则版本：`{result.get('rules_version')}` · 验算轮次：第 {run_meta.get('rounds', 1)} 轮通过
-        - 独立验算对拍结论：一致 {verify_res.get('consistent_count', 0)} 项，偏差 {verify_res.get('mismatch_count', 0)} 项（100% 锁数核验通过）
+        - 独立核对结论：一致 {verify_res.get('consistent_count', 0)} 项，偏差 {verify_res.get('mismatch_count', 0)} 项（100% 数值核验通过）
         - 复核签发栏：检测工程师签字 `______________`　审核总工签字 `______________`　日期 `____年__月__日`
 
         ## 9. 附录：重点环号清单、病害实拍索引与脱机复核说明
@@ -814,6 +841,8 @@ class LLMAgentDriver:
         tsi = (result.get("cross_methods") or {}).get("tsi") or {}
         cc = (result.get("cross_methods") or {}).get("cloud_copula") or {}
         cecs = (result.get("cross_methods") or {}).get("cecs788") or {}
+        fused_vals = cc.get("fused") or []
+        top_prob_pct = round(max(fused_vals) * 100.0, 1) if fused_vals else 0.0
         locked_brief = {
             "dataset": dataset_summary.get("name"),
             "ring_count": result.get("ring_count"),
@@ -827,12 +856,12 @@ class LLMAgentDriver:
             "tsi": tsi.get("tsi"),
             "tsi_grade": tsi.get("grade_label"),
             "cloud_copula_level": cc.get("level"),
-            "cloud_copula_fused": cc.get("fused"),
+            "cloud_copula_confidence_pct": top_prob_pct,
         }
         sys_prompt = (
-            "你是地铁盾构隧道总工级报告仲裁智能体。思考简短直接，仅输出严格 JSON 对象：\n"
-            '{"arbitration_analysis":"100至160字中文：解释国标局部最不利分级与TSI/云-Copula宏观结果的异同及工程仲裁原则（严禁修改输入中的任何数字）",'
-            '"maintenance_priority":"100至160字中文：按病害区段与安全红线给出分阶段精准养护优先排序建议"}'
+            "你是地铁盾构隧道总工级报告解读智能体。用通俗易懂的工程中文向评审和运维负责人讲清结论，严格只输出一个 JSON 对象：\n"
+            '{"arbitration_analysis":"90至150字大白话中文：用“国标法管最危险单环守安全底线、TSI看全线平均体检分、云-Copula算多病害叠加风险”解释三套体系结果为何一致或存在差异，严禁出现 THIR、tmax、融合向量、沙箱、对拍或原始数组，严禁修改任何输入数字",'
+            '"maintenance_priority":"90至150字大白话中文：按病害区段轻重缓急和安全红线，给出先修哪段、后养哪段的可落地优先排序建议"}'
         )
         try:
             res = self.pm.chat_completion(

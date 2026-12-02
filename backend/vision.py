@@ -573,7 +573,7 @@ class OpenCVOnlyDetector(BaseDefectDetector):
         reasons: list[str] = ["当前处于纯几何分割降级模式，须由工程师人工复核"]
         if confidence < 0.75:
             reasons.append(f"识别置信度 {confidence:.2f} 低于 0.75 门禁阈值")
-        if mm_per_pixel is None:
+        if mm_per_pixel is None and defect_type != "normal":
             reasons.append("缺少物理标定比例尺，物理尺寸留空待标定")
         if redline_flags:
             reasons.append(f"疑似命中第 5.0.12 条安全红线（{', '.join(redline_flags)}）")
@@ -640,6 +640,7 @@ class LVLMOpenCVDetector(BaseDefectDetector):
             "你是盾构隧道结构病害视觉巡检专家，依据《T/CECS 788-2020》识别输入隧道照片。\n"
             f"图像分辨率：{img_w}×{img_h}；位置：第 {ring_id} 环 {block_id} 块；像元比例尺：{'未标定' if mm_per_pixel is None else f'{mm_per_pixel} mm/pixel'}。\n"
             "注意核查第 5.0.12 条安全红线：拱部混凝土大块剥离/露筋（RL-1）、连续线漏侵限（RL-2）、嵌缝悬垂>20cm（RL-3）、涌水涌砂（RL-4）、螺栓断裂（RL-5）、通道失稳（RL-6）。\n"
+            "注意准确区分正常的预制管片拼缝、螺栓盒、电缆管线、消防管道与光照暗影，切勿将正常构件或管线暗影误判为真实渗漏水或裂缝；若画面中无明显结构病害请返回 defect_type=\"normal\"。\n"
             "请严格只输出一个 JSON 对象，bbox 使用 [0..1000] 归一化整数坐标 [x1,y1,x2,y2]：\n"
             '{"defect_type":"crack|leakage|spalling|leaching|normal",'
             '"leakage_state":null或1到5整数,'
@@ -746,7 +747,7 @@ class LVLMOpenCVDetector(BaseDefectDetector):
         reasons: list[str] = []
         if confidence < 0.75:
             reasons.append(f"识别置信度 {confidence:.2f} 低于 0.75 门禁阈值")
-        if mm_per_pixel is None:
+        if mm_per_pixel is None and defect_type != "normal":
             reasons.append("缺少物理标定比例尺，禁止编造毫米尺寸")
         if redline_flags:
             reasons.append(f"疑似命中第 5.0.12 条安全红线（{', '.join(redline_flags)}）")
@@ -875,6 +876,7 @@ class VisionService:
         mm_per_pixel: float | None = None,
         run_id: str | None = None,
         use_lvlm: bool = True,
+        auto_accept: bool = False,
     ) -> dict[str, Any]:
         if not content:
             raise ValueError("上传图像为空")
@@ -901,6 +903,10 @@ class VisionService:
             run_id=run_id,
         )
         img_sha = hashlib.sha256(content).hexdigest()
+        confirm_reasons = list(res["confirm_reasons"])
+        needs_confirm = False if auto_accept else bool(res["needs_confirm"])
+        status = "AUTO_ACCEPTED" if auto_accept else ("PENDING_CONFIRM" if needs_confirm else "AUTO_ACCEPTED")
+        review_notes = "；".join(str(r) for r in confirm_reasons) if (auto_accept and confirm_reasons) else ""
         item = {
             "photo_id": photo_id,
             "title_zh": Path(filename or photo_id).stem,
@@ -921,9 +927,10 @@ class VisionService:
             "visual_summary": res["visual_summary"],
             "pixel_stats": res["pixel_stats"],
             "measurements": res["measurements"],
-            "needs_confirm": bool(res["needs_confirm"]),
-            "confirm_reasons": list(res["confirm_reasons"]),
-            "status": "PENDING_CONFIRM" if res["needs_confirm"] else "AUTO_ACCEPTED",
+            "needs_confirm": needs_confirm,
+            "confirm_reasons": confirm_reasons,
+            "review_notes": review_notes,
+            "status": status,
         }
         self._items[photo_id] = item
         self._save_persisted_uploads()

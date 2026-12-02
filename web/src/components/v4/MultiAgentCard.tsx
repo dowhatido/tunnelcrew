@@ -190,7 +190,7 @@ export const MultiAgentCard: React.FC<MultiAgentCardProps> = ({
 
     const formatRoleAudit = (role: string) => {
       const list = llmCountByRole(role);
-      if (list.length === 0) return '调用记录：预置归档或本地确定性执行（0 次在线模型调用）';
+      if (list.length === 0) return '调用记录：本地确定性执行（0 次在线模型调用）';
       const tokens = list.reduce(
         (acc, x) => acc + (x.prompt_tokens || 0) + (x.completion_tokens || 0),
         0

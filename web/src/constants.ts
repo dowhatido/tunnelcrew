@@ -9,10 +9,6 @@ export const GRADE_COLORS: Record<
   5: { main: '#DC2626', soft: '#FEF2F2', border: '#FECACA', label: '5 级（危）', short: '5 级', action: '需大修' },
 };
 
-export const UNEVALUATED_COLOR = '#64748B';
-export const ACCENT_COLOR = '#2563EB';
-export const ACCENT_SOFT = '#EFF6FF';
-
 export const SEGMENT_BLOCKS = ['F', 'L1', 'L2', 'B1', 'B2', 'B3'] as const;
 export type SegmentBlock = (typeof SEGMENT_BLOCKS)[number];
 
@@ -84,27 +80,6 @@ export const RUN_STATUS_META: Record<
   REPLAYING: { label: '正在回放协作过程', tone: 'accent' },
 };
 
-export const EVENT_ROLE_META: Record<
-  string,
-  { role: string; tone: 'neutral' | 'accent' | 'grade1' | 'grade3' | 'grade4' | 'grade5' }
-> = {
-  'run.started': { role: '任务调度', tone: 'neutral' },
-  'vision.pending': { role: '现场照片识别', tone: 'grade3' },
-  'vision.confirmed': { role: '人工照片确认', tone: 'grade1' },
-  'vision.rejected': { role: '人工驳回照片', tone: 'grade4' },
-  'plan.created': { role: '规划智能体', tone: 'accent' },
-  'code.generated': { role: '编程智能体', tone: 'accent' },
-  'static.checked': { role: '程序安全检查', tone: 'grade1' },
-  'exec.done': { role: '计算程序执行', tone: 'neutral' },
-  'verify.result': { role: '审查与验算智能体', tone: 'grade1' },
-  'route.rejected': { role: '查错打回重写', tone: 'grade5' },
-  'report.ready': { role: '报告智能体', tone: 'grade1' },
-  'deliver.done': { role: '评估交付完成', tone: 'grade1' },
-  'run.failed': { role: '任务异常停止', tone: 'grade5' },
-  'run.cancelled': { role: '手动终止', tone: 'neutral' },
-  'replay.done': { role: '回放完成', tone: 'accent' },
-};
-
 export const DEFECT_TYPE_LABELS: Record<string, string> = {
   crack: '管片裂缝',
   leakage: '渗漏水',
@@ -124,14 +99,6 @@ export const REDLINE_OPTIONS = [
   { code: 'RL-4', label: '隧底道床涌水涌砂或隆起导致轨道几何形位突变' },
   { code: 'RL-5', label: '连接螺栓大面积断裂脱落或手孔压溃导致结构传力失效' },
   { code: 'RL-6', label: '联络通道、疏散平台或旁通道衔接处出现明显失稳开裂' },
-] as const;
-
-export const ARTIFACT_ITEMS = [
-  { name: 'report.md', label: '国标评估报告', ext: 'Markdown' },
-  { name: 'calc_agent.py', label: '本次计算程序', ext: 'Python 源码' },
-  { name: 'verify_result.json', label: '结果核对清单', ext: '核验记录' },
-  { name: 'run.jsonl', label: '完整过程记录', ext: '审计记录' },
-  { name: 'offline_bundle.zip', label: '脱机复算验证包', ext: '一键复现 ZIP' },
 ] as const;
 
 export const ROLE_NAME_ZH: Record<string, string> = {

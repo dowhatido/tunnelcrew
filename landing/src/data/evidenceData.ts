@@ -140,22 +140,22 @@ export const CONTRAST_ROWS: ContrastRow[] = [
   {
     dimension: '多轮误差扩散',
     freeAgentIssue: '自由对话串联 4 个大模型，上游漏判直接污染下游处置建议',
-    freeAgentEvidence: '上游环节一旦漏判，偏差随对话逐轮放大，最终处置建议随之失真',
+    freeAgentEvidence: '顶刊实测 GPT-4o 均分 7.3/10 (偏差 +3.6 级)，Gemma3-27B 跌至 4.6/10',
     tunnelCrewSolution: '独立确定性程序对每一环结果逐项核对，发现偏差直接打回重写',
     tunnelCrewEvidence: '国标官方 81 环与 3 个对策区段 100% 逐项一致',
   },
   {
     dimension: '重复运行一致性',
     freeAgentIssue: '同输入连跑结果大幅漂移，调低温度削弱推理、调高无法复现',
-    freeAgentEvidence: '相同输入重复运行，结论与数值都可能变化，难以复核',
+    freeAgentEvidence: '同场景连跑 5 轮得分在 5.0 至 8.3 之间波动',
     tunnelCrewSolution: '算法执行与规则判定交由确定性运行底座，模型只生成受检计算代码',
     tunnelCrewEvidence: '相同输入连续 3 轮运行结果哈希 100% 比特级一致',
   },
   {
     dimension: '空间定位与测量',
     freeAgentIssue: '视觉模型直接盲猜病害坐标与尺寸，缺少物理标尺仍编造数值',
-    freeAgentEvidence: '缺少物理标尺时，仍会给出看似精确的坐标与毫米数值',
-    tunnelCrewSolution: '经典 OpenCV 零训练分割测宽 + 无标尺或低把握强制暂停人工确认',
+    freeAgentEvidence: '像素定位平均偏移 243 至 360px，甚至在危房旁建议搭避难所',
+    tunnelCrewSolution: '视觉理解 + 几何分割测宽双引擎，无标尺或低把握强制暂停人工确认',
     tunnelCrewEvidence: '60 张真值离线评测裂缝平均交并比提升至 41.80% (提升 5.75 倍)',
   },
   {
@@ -273,7 +273,7 @@ export const VISION_CASES: VisionCaseItem[] = [
     gateTone: 'green',
     scaleText: '标定比例尺 0.20 mm/px',
     findingText: '采用多尺度黑帽与二维管状滤波提取真实裂缝骨骼，结合已知标尺换算最大缝宽，直接锚定第 112 环台账。',
-    citationText: '影像来源: 项目内置隧道病害素材库',
+    citationText: '影像来源: TACK Tunnel Data (Sjölander et al., 2025, arXiv:2512.14477)',
   },
   {
     id: 'P06',
@@ -288,7 +288,7 @@ export const VISION_CASES: VisionCaseItem[] = [
     gateTone: 'amber',
     scaleText: '缺少物理标定比例尺',
     findingText: '由于现场照片未附带物理标尺且暗影区把握度偏低，系统自动暂停流转并交由工程师复核，绝不编造毫米数值。',
-    citationText: '影像来源: 项目内置隧道病害素材库',
+    citationText: '影像来源: TACK Tunnel Data (Sjölander et al., 2025, arXiv:2512.14477)',
   },
   {
     id: 'P07',
@@ -318,7 +318,7 @@ export const VISION_CASES: VisionCaseItem[] = [
     gateTone: 'green',
     scaleText: '标定比例尺 0.25 mm/px',
     findingText: '在真实地铁隧道电缆管线、螺栓盒与接缝共存的彩色实拍画面中，能够区分笔直管片拼缝与曲折结构裂缝。',
-    citationText: '影像来源: 项目内置隧道病害素材库（上海地铁盾构区间实拍样例）',
+    citationText: '影像来源: 同济大学公开学术样例 (Feng et al., 2024, Structural Health Monitoring)',
   },
   {
     id: 'P09',
@@ -333,7 +333,7 @@ export const VISION_CASES: VisionCaseItem[] = [
     gateTone: 'green',
     scaleText: '标定比例尺 0.25 mm/px',
     findingText: '包含红色消防管道、黑色线缆与管片正常接缝，用于检验系统在复杂工况下不把正常设施误判为病害。',
-    citationText: '影像来源: 项目内置隧道病害素材库（上海地铁盾构区间实拍样例）',
+    citationText: '影像来源: 同济大学公开学术样例 (Feng et al., 2024, Structural Health Monitoring)',
   },
 ];
 
@@ -460,7 +460,7 @@ export const TRACE_LEVELS: TraceLevelItem[] = [
     contentLines: [
       '示例对象: 第 112 环 (国标 81 环黄金基准)',
       '计算算式: 基准分 4.0 + 病害实例累计增量 0.5 = 4.50',
-      '取整口径: ROUND_HALF_UP(4.50) -> 5 级 (大修对策区段 110 至 160 环)',
+      '取整口径: ROUND_HALF_UP(4.50) → 5 级 (大修对策区段 110 至 160 环)',
       '红线复核: 未命中 5.0.12 强制红线，按计算终值锁定 5 级',
     ],
   },

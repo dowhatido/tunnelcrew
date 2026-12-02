@@ -1,12 +1,12 @@
 # TunnelCrew 项目当前状态（Project Status）
 
 - **最后更新**：2026-12-02
-- **当前阶段**：`completed`（TunnelCrew v4.2.0 前端全维度审查与体验闭环升级完成：修复工作台与落地页全部 P0/P1 阻断项、打通 URL 深链与双向跳转、重构移动端响应式顶栏、解析报告原生表格、落地真实逐环热力条与语义色绑定，通过 16/16 后端回归与 `ego lite` 多视口实测）
-- **最近 Change**：`CHG-20261130-tunnelcrew-v4-frontend-overhaul`（v4.2.0 增量体验闭环修复；本次改版前安全回滚点 commit：`b043ffd`；v3.1 回滚快照 commit：`bd2283e`）
+- **当前阶段**：`completed`（TunnelCrew v4.2.1 / 落地页 v1.1.1 工程化修复完成：保留工具页三标签与暂存上传等正向结构改进、不采用 `docs/wave2-preview/` 视觉方案；修复暂存上传竞态/Blob 泄漏/顶栏状态分裂、`MultiAgentCard` 步骤 1 失败文案矛盾、`VisionReviewBox` 已交付运行 400 撤回与只读可编辑 Bug、`ReportPage` 桌面端隐藏 `role="dialog"`、`ToolsPage` 按钮列溢出与 TSI 空算例重拟合 Bug，并统一全站视觉理解+几何测宽双引擎口径及恢复学术引用）
+- **最近 Change**：`CHG-20261130-tunnelcrew-v4-frontend-overhaul`（v4.2.1 Bug 与口径冲突收口修复；本次改版前安全回滚点 commit：`b043ffd`；v3.1 回滚快照 commit：`bd2283e`）
 - **唯一工作目录**：`/Users/qingchen/Downloads/隧检/tunnelcrew/`
 - **本地服务地址**：
-  - 诊断工作台：`http://127.0.0.1:8000/?v=4.2.0`（v4.2.0 现代冷白三页式工作台：支持 `?preset=case1_cecs81|case2_shanghai582` / `?run=` / `?tab=` / `?ring=` URL 深链与浏览器前进后退、移动端 375px 折叠抽屉顶栏、真实逐环热力定位条、语义化 Markdown 表格解析、全屏 Esc 退出、3D 离屏节能与防滚轮劫持、以及 5 智能体完整分工与模型映射）
-  - 产品落地页：`http://127.0.0.1:8000/landing/?v=1.1.0`（v1.1.0 独立工程化落地页：与工作台统一圆角钴蓝 Logo / SVG Favicon / 冷白色板，修复 3D「重置视角」与暂停真实环号显示、全场景深链直达工作台对应成品态、P07 标注图 WebP 压缩 11.5×、以及静态资源 404 与 `immutable` + `nosniff` 托管头）
+  - 诊断工作台：`http://127.0.0.1:8000/?v=4.2.1`（v4.2.1 现代冷白三页式工作台：支持 `?preset=case1_cecs81|case2_shanghai582` / `?run=` / `?tab=` / `?ring=` URL 深链与浏览器前进后退、暂存照片受控管片块下拉与无竞态上传、全站单屏单主 CTA、桌面端零隐藏模态框、以及视觉理解+几何测宽双引擎统一口径）
+  - 产品落地页：`http://127.0.0.1:8000/landing/?v=1.1.1`（v1.1.1 独立工程化落地页：统一冷白色板 Token、恢复 `DisasTeller` / `TACK Tunnel Data` / 同济大学学术引用、消除视觉双引擎口径自相矛盾，保留 P07 WebP 11.5× 压缩与深链直达）
 
 ## 已交付里程碑
 

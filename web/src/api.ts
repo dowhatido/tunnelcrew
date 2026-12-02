@@ -95,6 +95,7 @@ export async function analyzeUploadedPhoto(params: {
   ring_id: number;
   block_id: string;
   mm_per_pixel?: number | null;
+  auto_accept?: boolean;
 }): Promise<VisionEvidence> {
   const form = new FormData();
   form.append('file', params.file);
@@ -102,6 +103,9 @@ export async function analyzeUploadedPhoto(params: {
   form.append('block_id', params.block_id);
   if (params.mm_per_pixel !== undefined && params.mm_per_pixel !== null && !Number.isNaN(params.mm_per_pixel)) {
     form.append('mm_per_pixel', String(params.mm_per_pixel));
+  }
+  if (params.auto_accept) {
+    form.append('auto_accept', 'true');
   }
   return requestJson<VisionEvidence>('/api/vision/analyze', {
     method: 'POST',
@@ -136,6 +140,7 @@ export async function createRun(payload: {
   rules_version?: string;
   photo_ids: string[];
   fault_mode?: string;
+  auto_accept_vision?: boolean;
 }): Promise<{ run_id: string; status: string; dataset_id: string; rules_version: string; fault_mode: string }> {
   return requestJson('/api/runs', {
     method: 'POST',
@@ -258,12 +263,34 @@ export async function probeProvider(payload: {
   });
 }
 
-export function getRunEventsUrl(runId: string): string {
-  return `/api/runs/${encodeURIComponent(runId)}/events`;
+export function getRunEventsUrl(runId: string, lastEventId?: number): string {
+  const base = `/api/runs/${encodeURIComponent(runId)}/events`;
+  if (typeof lastEventId === 'number' && Number.isFinite(lastEventId) && lastEventId > 0) {
+    return `${base}?last_event_id=${Math.floor(lastEventId)}`;
+  }
+  return base;
 }
 
 export function getRunReplayUrl(runId: string, speed: ReplaySpeed): string {
   return `/api/runs/${encodeURIComponent(runId)}/replay?speed=${encodeURIComponent(speed)}`;
+}
+
+const SSE_RETRY_DELAYS_MS = [800, 1600, 3000, 5000] as const;
+
+function appendLastEventId(rawUrl: string, lastSeq: number): string {
+  if (!Number.isFinite(lastSeq) || lastSeq <= 0) return rawUrl;
+  try {
+    const origin =
+      typeof window !== 'undefined' && window.location?.origin
+        ? window.location.origin
+        : 'http://localhost';
+    const parsed = new URL(rawUrl, origin);
+    parsed.searchParams.set('last_event_id', String(Math.floor(lastSeq)));
+    return `${parsed.pathname}${parsed.search}`;
+  } catch {
+    const sep = rawUrl.includes('?') ? '&' : '?';
+    return `${rawUrl}${sep}last_event_id=${Math.floor(lastSeq)}`;
+  }
 }
 
 export function subscribeEventStream(
@@ -272,39 +299,44 @@ export function subscribeEventStream(
     onEvent: (ev: SseEventEnvelope) => void;
     onDone?: () => void;
     onError?: (err: string) => void;
+    initialLastEventId?: number;
   }
 ): () => void {
-  const es = new EventSource(url);
+  const isReplayStream = url.includes('/replay');
   let closed = false;
+  let retryCount = 0;
+  let retryTimer: number | null = null;
+  let es: EventSource | null = null;
+  let lastSeq =
+    typeof handlers.initialLastEventId === 'number' &&
+    Number.isFinite(handlers.initialLastEventId) &&
+    handlers.initialLastEventId > 0
+      ? Math.floor(handlers.initialLastEventId)
+      : 0;
 
-  const parseAndDispatch = (rawData: string) => {
-    if (!rawData) return;
-    try {
-      const parsed = JSON.parse(rawData) as SseEventEnvelope;
-      if (parsed && typeof parsed.type === 'string') {
-        handlers.onEvent(parsed);
-        if (
-          parsed.type === 'deliver.done' ||
-          parsed.type === 'run.failed' ||
-          parsed.type === 'run.cancelled' ||
-          parsed.type === 'replay.done'
-        ) {
-          closed = true;
-          es.close();
-          handlers.onDone?.();
-        }
-      }
-    } catch {
-      // ignore heartbeat frames
+  try {
+    const origin =
+      typeof window !== 'undefined' && window.location?.origin
+        ? window.location.origin
+        : 'http://localhost';
+    const initSeq = Number(new URL(url, origin).searchParams.get('last_event_id'));
+    if (Number.isFinite(initSeq) && initSeq > lastSeq) {
+      lastSeq = Math.floor(initSeq);
     }
-  };
+  } catch {
+    // ignore malformed relative url
+  }
 
-  es.onmessage = (e) => {
-    parseAndDispatch(e.data);
+  const clearRetryTimer = () => {
+    if (retryTimer !== null) {
+      window.clearTimeout(retryTimer);
+      retryTimer = null;
+    }
   };
 
   const knownTypes = [
     'run.started',
+    'input.validated',
     'vision.pending',
     'vision.confirmed',
     'vision.rejected',
@@ -320,22 +352,93 @@ export function subscribeEventStream(
     'run.cancelled',
     'replay.done',
   ];
-  for (const evType of knownTypes) {
-    es.addEventListener(evType, (e: Event) => {
-      const me = e as MessageEvent;
-      parseAndDispatch(me.data);
-    });
-  }
 
-  es.onerror = () => {
+  const connect = (targetUrl: string) => {
     if (closed) return;
-    closed = true;
-    es.close();
-    handlers.onError?.('实时连接已结束或断开，可查看当前状态或切换离线回放');
+    if (es) {
+      es.close();
+      es = null;
+    }
+    const nextEs = new EventSource(targetUrl);
+    es = nextEs;
+
+    const parseAndDispatch = (rawData: string) => {
+      if (closed || es !== nextEs || !rawData) return;
+      try {
+        const parsed = JSON.parse(rawData) as SseEventEnvelope;
+        if (parsed && typeof parsed.type === 'string') {
+          retryCount = 0;
+          if (typeof parsed.seq === 'number' && Number.isFinite(parsed.seq) && parsed.seq > lastSeq) {
+            lastSeq = Math.floor(parsed.seq);
+          }
+          handlers.onEvent(parsed);
+          if (
+            parsed.type === 'deliver.done' ||
+            parsed.type === 'run.failed' ||
+            parsed.type === 'run.cancelled' ||
+            parsed.type === 'replay.done'
+          ) {
+            closed = true;
+            clearRetryTimer();
+            nextEs.close();
+            if (es === nextEs) es = null;
+            handlers.onDone?.();
+          }
+        }
+      } catch {
+        // ignore heartbeat frames
+      }
+    };
+
+    nextEs.onopen = () => {
+      if (closed || es !== nextEs) return;
+      retryCount = 0;
+    };
+
+    nextEs.onmessage = (e) => {
+      parseAndDispatch(e.data);
+    };
+
+    for (const evType of knownTypes) {
+      nextEs.addEventListener(evType, (e: Event) => {
+        const me = e as MessageEvent;
+        parseAndDispatch(me.data);
+      });
+    }
+
+    nextEs.onerror = () => {
+      if (closed || es !== nextEs) return;
+      nextEs.close();
+      if (es === nextEs) es = null;
+
+      // 实时 /events 流支持最多 4 次指数退避断线重连（携带 last_event_id 续接）；回放流断连即直接收口
+      if (!isReplayStream && retryCount < SSE_RETRY_DELAYS_MS.length) {
+        const delay = SSE_RETRY_DELAYS_MS[retryCount];
+        retryCount += 1;
+        clearRetryTimer();
+        retryTimer = window.setTimeout(() => {
+          retryTimer = null;
+          if (!closed) {
+            connect(appendLastEventId(url, lastSeq));
+          }
+        }, delay);
+        return;
+      }
+
+      closed = true;
+      clearRetryTimer();
+      handlers.onError?.('实时连接已结束或断开，正在同步最新评估状态');
+    };
   };
+
+  connect(url);
 
   return () => {
     closed = true;
-    es.close();
+    clearRetryTimer();
+    if (es) {
+      es.close();
+      es = null;
+    }
   };
 }

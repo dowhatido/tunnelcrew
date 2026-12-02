@@ -185,9 +185,28 @@ h2 {
   }
 }
 
-/* Subtle panel content transition */
-.panel-swap {
-  transition: opacity var(--dur-panel) var(--ease-out);
+/* Subtle panel content enter animation (compositor-only, gated by no-preference) */
+@keyframes tc-panel-enter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .panel-swap {
+    animation: tc-panel-enter var(--dur-panel) var(--ease-out) both;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .panel-swap {
+    transition: opacity 120ms ease;
+  }
 }
 
 /* Native <dialog> discrete top-layer transition */

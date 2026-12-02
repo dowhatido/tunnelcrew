@@ -87,6 +87,7 @@ class RunContext:
         self.vision_event = threading.Event()
         self.cond = threading.Condition()
         self.vision_items: list[dict[str, Any]] = []
+        self.auto_accept_vision: bool = False
 
 
 class Orchestrator:
@@ -129,6 +130,7 @@ class Orchestrator:
         fault_mode: str | None = None,
         use_deterministic: bool = False,
         force_unfixable: bool = False,
+        auto_accept_vision: bool = False,
         is_preset: bool = False,
         preset_label: str = "",
         blocking: bool = False,
@@ -147,53 +149,61 @@ class Orchestrator:
             run_id = f"run_{time.strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}"
             self._active_run_id = run_id
             ctx = RunContext(run_id)
+            ctx.auto_accept_vision = bool(auto_accept_vision)
             self._contexts[run_id] = ctx
 
-        vision_items = self.vision.resolve_photo_list(photo_ids or [], use_lvlm=not use_deterministic)
-        ctx.vision_items = vision_items
+        try:
+            vision_items = self.vision.resolve_photo_list(photo_ids or [], use_lvlm=not use_deterministic)
+            ctx.vision_items = vision_items
 
-        self.storage.create_run(
-            run_id=run_id,
-            dataset_id=dataset_id,
-            dataset_name=str(ds_summary["name"]),
-            input_sha256=str(ds_summary["input_sha256"]),
-            rules_version=rules_version,
-            fault_mode=norm_fault,
-            is_preset=is_preset,
-            preset_label=preset_label,
-            vision_items=vision_items,
-        )
+            self.storage.create_run(
+                run_id=run_id,
+                dataset_id=dataset_id,
+                dataset_name=str(ds_summary["name"]),
+                input_sha256=str(ds_summary["input_sha256"]),
+                rules_version=rules_version,
+                fault_mode=norm_fault,
+                is_preset=is_preset,
+                preset_label=preset_label,
+                vision_items=vision_items,
+            )
 
-        def _runner() -> None:
-            try:
-                self._execute_run(
-                    ctx,
-                    ds_bundle,
-                    rules_version=rules_version,
-                    fault_mode=norm_fault,
-                    use_deterministic=use_deterministic,
-                    force_unfixable=force_unfixable,
-                )
-            except Exception as exc:  # 兜底防止后台线程未收敛导致锁死
-                self._fail_run(
-                    ctx,
-                    error_code="E-INTERNAL",
-                    reason=f"编排引擎未预期异常：{exc}",
-                    round_num=0,
-                )
-            finally:
-                self.providers.close_run_client(run_id)
-                with self._mutex:
-                    if self._active_run_id == run_id:
-                        self._active_run_id = None
-                with ctx.cond:
-                    ctx.cond.notify_all()
+            def _runner() -> None:
+                try:
+                    self._execute_run(
+                        ctx,
+                        ds_bundle,
+                        rules_version=rules_version,
+                        fault_mode=norm_fault,
+                        use_deterministic=use_deterministic,
+                        force_unfixable=force_unfixable,
+                    )
+                except Exception as exc:  # 兜底防止后台线程未收敛导致锁死
+                    self._fail_run(
+                        ctx,
+                        error_code="E-INTERNAL",
+                        reason=f"编排引擎未预期异常：{exc}",
+                        round_num=0,
+                    )
+                finally:
+                    self.providers.close_run_client(run_id)
+                    with self._mutex:
+                        if self._active_run_id == run_id:
+                            self._active_run_id = None
+                    with ctx.cond:
+                        ctx.cond.notify_all()
 
-        if blocking:
-            _runner()
-        else:
-            t = threading.Thread(target=_runner, name=f"orchestrator-{run_id}", daemon=True)
-            t.start()
+            if blocking:
+                _runner()
+            else:
+                t = threading.Thread(target=_runner, name=f"orchestrator-{run_id}", daemon=True)
+                t.start()
+        except Exception:
+            with self._mutex:
+                if self._active_run_id == run_id:
+                    self._active_run_id = None
+                self._contexts.pop(run_id, None)
+            raise
 
         return {
             "run_id": run_id,
@@ -484,6 +494,7 @@ class Orchestrator:
                 zf.writestr("README.txt", readme_txt)
                 if sdk_fp.is_file():
                     zf.write(sdk_fp, arcname="tunnel_sdk.py")
+            artifact_names.append("offline_bundle.zip")
 
         for name in artifact_names:
             fp = run_dir / name
@@ -496,6 +507,17 @@ class Orchestrator:
             self.storage.upsert_artifact(run_id, name, rel, sha, len(raw))
 
         return self.storage.list_artifacts(run_id)
+
+    def _refresh_run_jsonl_artifact(self, run_id: str) -> None:
+        """在终态事件发出后刷新 run.jsonl 并同步更新 artifacts 表中的 sha256 与字节数。"""
+        fp = self._write_run_jsonl(run_id)
+        raw = fp.read_bytes()
+        sha = hashlib.sha256(raw).hexdigest()
+        try:
+            rel = str(fp.relative_to(PROJECT_ROOT))
+        except ValueError:
+            rel = str(fp)
+        self.storage.upsert_artifact(run_id, "run.jsonl", rel, sha, len(raw))
 
     def _execute_run(
         self,
@@ -576,6 +598,19 @@ class Orchestrator:
             input_payload["summary_metrics"] = base_sm
 
         # 2. 检查视觉人工复核门禁（AWAITING_VISION_CONFIRM）
+        if ctx.auto_accept_vision:
+            changed = False
+            for p in ctx.vision_items:
+                if p.get("status") == "PENDING_CONFIRM" or p.get("needs_confirm"):
+                    reasons = p.get("confirm_reasons") or []
+                    if reasons and not p.get("review_notes"):
+                        p["review_notes"] = "；".join(str(r) for r in reasons)
+                    p["needs_confirm"] = False
+                    p["status"] = "AUTO_ACCEPTED"
+                    changed = True
+            if changed:
+                self.storage.update_run_state(ctx.run_id, ctx.state, vision_items=ctx.vision_items)
+
         pending_photos = [p for p in ctx.vision_items if p.get("status") == "PENDING_CONFIRM"]
         if pending_photos:
             self._transition(ctx, "AWAITING_VISION_CONFIRM", vision_items=ctx.vision_items)
@@ -942,7 +977,17 @@ class Orchestrator:
             "result_sha256": summary_obj["result_sha256"],
         }
 
-        # 先状态跃迁并记录 deliver.done 事件，再打包四产物使 run.jsonl 含终态事件
+        # 原子交付顺序：先落盘并登记全部产物（含 offline_bundle.zip），再跃迁 DELIVERED 并发出 deliver.done，最后刷新 run.jsonl 包含终态事件
+        self._package_artifacts(
+            ctx.run_id,
+            report_md=report_md,
+            calc_code=latest_code,
+            verify_obj=verify_artifact,
+            result_obj=final_result,
+            report_anchors=report_anchors,
+            input_payload=input_payload,
+            rules_dict=rules,
+        )
         self._transition(
             ctx,
             "DELIVERED",
@@ -971,18 +1016,9 @@ class Orchestrator:
                 "redline_hits": final_result.get("redline_hits", []),
                 "summary": summary_obj,
             },
-            "诊断交付完成，四类审计产物已归档",
+            "诊断交付完成，全部审计产物已归档",
         )
-        self._package_artifacts(
-            ctx.run_id,
-            report_md=report_md,
-            calc_code=latest_code,
-            verify_obj=verify_artifact,
-            result_obj=final_result,
-            report_anchors=report_anchors,
-            input_payload=input_payload,
-            rules_dict=rules,
-        )
+        self._refresh_run_jsonl_artifact(ctx.run_id)
 
     def _merge_vision_into_input(self, ctx: RunContext, input_payload: dict[str, Any]) -> None:
         """将 AUTO_ACCEPTED 与 CONFIRMED 视觉记录编 Px 号并入 records，REJECTED 排除。"""

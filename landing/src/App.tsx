@@ -174,7 +174,7 @@ export const App: React.FC = () => {
 
           <div className="flex items-center gap-2.5">
             <a
-              href="/?preset=case1_cecs81"
+              href="/app/?preset=case1_cecs81"
               className="tc-btn inline-flex min-h-[44px] items-center gap-1.5 rounded-[8px] bg-[#2563EB] px-4 py-2 text-[14px] font-semibold text-white hover:bg-[#1D4ED8] sm:min-h-[40px]"
             >
               <span>进入工作台</span>
@@ -240,19 +240,19 @@ export const App: React.FC = () => {
               </h1>
 
               <p className="mt-4 text-[15.5px] leading-[1.7] text-[#475569]">
-                面向地铁结构运维与科研核查的盾构隧道多智能体诊断工作台。4 个协作智能体（规划、编程、审查验算、报告）负责制定方案、编写带国标条款锚点的计算脚本与解释分歧；照片识别由 OpenCV 确定性视觉识别引擎完成（非在线模型）；独立确定性程序负责逐环核对验算、拦截错判打回重写、锁定安全红线并导出脱机复算包。
+                面向地铁结构运维与科研核查的盾构隧道多智能体诊断工作台。4 个协作智能体（规划、编程、审查验算、报告）负责制定方案、编写带国标条款锚点的计算脚本与解释分歧；照片识别采用多模态视觉理解（可选配置视觉模型）与本地几何测宽双引擎，未配置视觉模型时自动以纯本地确定性算法运行；独立确定性程序负责逐环核对验算、拦截错判打回重写、锁定安全红线并导出脱机复算包。
               </p>
 
               <div className="mt-7 flex flex-wrap items-center gap-3">
                 <a
-                  href="/?preset=case1_cecs81"
+                  href="/app/?preset=case1_cecs81"
                   className="tc-btn inline-flex min-h-[46px] items-center gap-2 rounded-[8px] bg-[#2563EB] px-5 py-2.5 text-[15px] font-semibold text-white hover:bg-[#1D4ED8]"
                 >
                   <span>进入工作台体验 81 环</span>
                   <ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" />
                 </a>
                 <a
-                  href="/"
+                  href="/app/"
                   className="tc-btn inline-flex min-h-[46px] items-center gap-2 rounded-[8px] border border-[#CBD5E1] bg-white px-5 py-2.5 text-[15px] font-semibold text-[#0F172A] hover:border-[#94A3B8] hover:bg-[#F8FAFC]"
                 >
                   <span>上传现场实拍照片</span>
@@ -300,38 +300,38 @@ export const App: React.FC = () => {
         {/* SECTION 2 · CONTRAST LEDGER (builds · #FFFFFF · Dense structured ledger table) */}
         <RevealSection
           id="contrast-ledger"
-          className="border-b border-[#DCE3EE] bg-[#FFFFFF] py-20 sm:py-24"
+          className="border-b border-[#E2E8F0] bg-[#FFFFFF] py-20 sm:py-24"
         >
           <div className="mx-auto max-w-[1220px] px-5 sm:px-8">
             <div className="max-w-[760px]">
-              <h2 className="text-[clamp(24px,2.6vw,34px)] font-bold leading-[1.25] tracking-[-0.015em] text-[#0E1726]">
+              <h2 className="text-[clamp(24px,2.6vw,34px)] font-bold leading-[1.25] tracking-[-0.015em] text-[#0F172A]">
                 为什么自由协作的多智能体，在真实地铁隧道工程里不敢直接签发报告？
               </h2>
               <p className="mt-3.5 text-[15px] leading-[1.7] text-[#475569]">
-                自由对话式多智能体在真实工程定级中容易出现误差扩散、结果漂移、凭空测量、口径混杂与黑盒不可复算这 5 类风险。TunnelCrew 把这 5 类风险逐一拆解为可验证的确定性工程门禁，并以 T/CECS 788-2020 国标 81 环官方基准逐项实测核验。
+                2026 年发表于 Nature Communications 的土木多智能体框架 DisasTeller 证明了多角色协作的效率潜力，同时也如实暴露了自由对话式架构在工程定级中的 5 项硬伤。TunnelCrew 将这 5 项硬伤逐一拆解为可验证的确定性工程门禁，并以 T/CECS 788-2020 国标 81 环官方基准逐项实测核验。
               </p>
             </div>
 
             {/* Desktop table */}
-            <div className="mt-10 hidden overflow-hidden rounded-[12px] border border-[#DCE3EE] md:block">
+            <div className="mt-10 hidden overflow-hidden rounded-[12px] border border-[#E2E8F0] md:block">
               <table className="w-full border-collapse text-left">
                 <thead>
-                  <tr className="border-b border-[#DCE3EE] bg-[#EEF3F9] text-[13px] font-semibold text-[#475569]">
+                  <tr className="border-b border-[#E2E8F0] bg-[#F5F7FA] text-[13px] font-semibold text-[#475569]">
                     <th scope="col" className="w-[15%] px-5 py-3.5">
                       工程核查维度
                     </th>
                     <th scope="col" className="w-[41%] px-5 py-3.5">
-                      自由协作多智能体常见短板
+                      自由对话多智能体短板 (DisasTeller 实测)
                     </th>
                     <th scope="col" className="w-[44%] px-5 py-3.5 text-[#1D4ED8]">
                       TunnelCrew 确定性底座解法与实测结果
                     </th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#DCE3EE] bg-white text-[14px]">
+                <tbody className="divide-y divide-[#E2E8F0] bg-white text-[14px]">
                   {CONTRAST_ROWS.map((row) => (
                     <tr key={row.dimension} className="align-top">
-                      <th scope="row" className="px-5 py-4 font-semibold text-[#0E1726]">
+                      <th scope="row" className="px-5 py-4 font-semibold text-[#0F172A]">
                         {row.dimension}
                       </th>
                       <td className="px-5 py-4">
@@ -341,7 +341,7 @@ export const App: React.FC = () => {
                         </p>
                       </td>
                       <td className="bg-[#FAFBFD] px-5 py-4">
-                        <p className="font-semibold text-[#0E1726]">{row.tunnelCrewSolution}</p>
+                        <p className="font-semibold text-[#0F172A]">{row.tunnelCrewSolution}</p>
                         <p className="mt-1.5 font-mono text-[13px] font-semibold text-[#1D4ED8] tabular-nums">
                           {row.tunnelCrewEvidence}
                         </p>
@@ -357,10 +357,10 @@ export const App: React.FC = () => {
               {CONTRAST_ROWS.map((row) => (
                 <article
                   key={row.dimension}
-                  className="rounded-[12px] border border-[#DCE3EE] bg-white p-4"
+                  className="rounded-[12px] border border-[#E2E8F0] bg-white p-4"
                 >
-                  <h3 className="text-[16px] font-bold text-[#0E1726]">{row.dimension}</h3>
-                  <div className="mt-3 border-t border-[#DCE3EE] pt-3">
+                  <h3 className="text-[16px] font-bold text-[#0F172A]">{row.dimension}</h3>
+                  <div className="mt-3 border-t border-[#E2E8F0] pt-3">
                     <p className="text-[13px] font-semibold text-[#526075]">自由协作短板</p>
                     <p className="mt-1 text-[14px] text-[#334155]">{row.freeAgentIssue}</p>
                     <p className="mt-1 font-mono text-[13px] text-[#526075] tabular-nums">
@@ -369,7 +369,7 @@ export const App: React.FC = () => {
                   </div>
                   <div className="mt-3 rounded-[8px] border border-[#DBEAFE] bg-[#EFF6FF]/60 p-3">
                     <p className="text-[13px] font-semibold text-[#1D4ED8]">TunnelCrew 解法</p>
-                    <p className="mt-1 text-[14px] font-semibold text-[#0E1726]">
+                    <p className="mt-1 text-[14px] font-semibold text-[#0F172A]">
                       {row.tunnelCrewSolution}
                     </p>
                     <p className="mt-1 font-mono text-[13px] font-semibold text-[#1D4ED8] tabular-nums">
@@ -382,10 +382,10 @@ export const App: React.FC = () => {
           </div>
         </RevealSection>
 
-        {/* SECTION 3 · NEGATIVE SPACE DOCTRINE (rests · #EEF3F9 · Deliberately sparse W3 pause) */}
+        {/* SECTION 3 · NEGATIVE SPACE DOCTRINE (rests · #F5F7FA · Deliberately sparse W3 pause) */}
         <RevealSection
           id="split-doctrine"
-          className="border-b border-[#DCE3EE] bg-[#EEF3F9] py-20 sm:py-28"
+          className="border-b border-[#E2E8F0] bg-[#F5F7FA] py-20 sm:py-28"
         >
           <div className="mx-auto max-w-[960px] px-5 sm:px-8">
             <h2 className="text-[clamp(22px,2.5vw,32px)] font-bold leading-[1.48] tracking-[-0.015em] text-[#0F172A]">
@@ -411,15 +411,15 @@ export const App: React.FC = () => {
         {/* SECTION 4 · MULTI-AGENT 4-STEP REWRITE THEATER (builds · #FFFFFF · Interactive Diff) */}
         <RevealSection
           id="agent-loop"
-          className="border-b border-[#DCE3EE] bg-[#FFFFFF] py-20 sm:py-24"
+          className="border-b border-[#E2E8F0] bg-[#FFFFFF] py-20 sm:py-24"
         >
           <div className="mx-auto max-w-[1220px] px-5 sm:px-8">
             <div className="max-w-[740px]">
-              <h2 className="text-[clamp(24px,2.6vw,34px)] font-bold leading-[1.25] tracking-[-0.015em] text-[#0E1726]">
+              <h2 className="text-[clamp(24px,2.6vw,34px)] font-bold leading-[1.25] tracking-[-0.015em] text-[#0F172A]">
                 四步大白话分工，查出算错自动打回重写
               </h2>
               <p className="mt-3.5 text-[15px] leading-[1.7] text-[#475569]">
-                不是把多智能体藏在黑盒日志里，而是把每一次分工、拦截与改码清清楚楚摆在台面上。4 个协作智能体（规划、编程、审查验算、报告）之外，照片识别由 OpenCV 确定性视觉识别引擎完成（非在线模型）。下面展示国标 81 环实测中，系统如何捕获默认银行家舍入错误并在 3 轮内自主修正至零偏差。
+                不是把多智能体藏在黑盒日志里，而是把每一次分工、拦截与改码清清楚楚摆在台面上。4 个协作智能体（规划、编程、审查验算、报告）配合视觉理解与几何测宽双引擎（支持配置多模态视觉模型，未配置时自动以纯本地确定性算法运行）协同工作。下面展示国标 81 环实测中，系统如何捕获默认银行家舍入错误并在 3 轮内自主修正至零偏差。
               </p>
             </div>
 
@@ -430,39 +430,39 @@ export const App: React.FC = () => {
                 {AGENT_STEPS.map((step) => (
                   <li
                     key={step.stepNumber}
-                    className="rounded-[12px] border border-[#DCE3EE] bg-[#F4F7FB] p-4 sm:p-5"
+                    className="rounded-[12px] border border-[#E2E8F0] bg-[#F8FAFC] p-4 sm:p-5"
                   >
                     <div className="flex items-baseline justify-between gap-3">
                       <div className="flex items-baseline gap-2.5">
                         <span className="font-mono text-[14px] font-bold text-[#2563EB] tabular-nums">
                           {step.stepNumber}
                         </span>
-                        <h3 className="text-[16px] font-bold text-[#0E1726]">{step.plainTitle}</h3>
+                        <h3 className="text-[16px] font-bold text-[#0F172A]">{step.plainTitle}</h3>
                       </div>
                       <span className="text-[13px] font-medium text-[#526075]">{step.roleTitle}</span>
                     </div>
                     <p className="mt-2 text-[14px] leading-relaxed text-[#475569]">
                       {step.responsibility}
                     </p>
-                    <p className="mt-2.5 border-t border-[#DCE3EE] pt-2 text-[13px] font-medium text-[#0E1726]">
+                    <p className="mt-2.5 border-t border-[#E2E8F0] pt-2 text-[13px] font-medium text-[#0F172A]">
                       权限边界：{step.boundary}
                     </p>
                   </li>
                 ))}
               </ol>
 
-              {/* 视觉识别引擎卡：确定性模块，视觉上与 4 个智能体卡区分 */}
-              <div className="mt-4 rounded-[12px] border border-dashed border-[#94A3B8] bg-[#EEF3F9] p-4 sm:p-5">
+              {/* 视觉识别双引擎卡：与 4 个协作智能体卡保持统一冷白实线语言 */}
+              <div className="mt-4 rounded-[12px] border border-[#E2E8F0] bg-[#F8FAFC] p-4 sm:p-5">
                 <div className="flex flex-wrap items-center justify-between gap-3">
-                  <h3 className="text-[16px] font-bold text-[#0E1726]">识别照片并实测尺寸</h3>
-                  <span className="rounded-full border border-[#2563EB] bg-white px-2.5 py-0.5 text-[13px] font-semibold text-[#2563EB]">
-                    确定性模块
+                  <h3 className="text-[16px] font-bold text-[#0F172A]">识别照片并实测尺寸</h3>
+                  <span className="rounded-full border border-[#BFDBFE] bg-[#EFF6FF] px-2.5 py-0.5 text-[13px] font-semibold text-[#1D4ED8]">
+                    视觉+测宽双引擎
                   </span>
                 </div>
                 <p className="mt-2 text-[14px] leading-relaxed text-[#475569]">
-                  视觉识别引擎采用 OpenCV 确定性算法完成病害分割与物理测宽，不是在线大模型；低把握、无标尺或触及第 5.0.12 条红线的照片自动暂停流转，交由工程师人工确认。
+                  支持多模态视觉模型辅助初判与本地几何分割测宽双引擎；未配置视觉模型时自动以纯本地确定性算法运行；低把握、无标尺或触及第 5.0.12 条红线的照片自动暂停流转，交由工程师人工确认。
                 </p>
-                <p className="mt-2.5 border-t border-[#DCE3EE] pt-2 text-[13px] font-medium text-[#0E1726]">
+                <p className="mt-2.5 border-t border-[#E2E8F0] pt-2 text-[13px] font-medium text-[#0F172A]">
                   权限边界：只输出可复算的测量结果，缺比例尺时绝不编造毫米数值。
                 </p>
               </div>
@@ -565,15 +565,15 @@ export const App: React.FC = () => {
           </div>
         </RevealSection>
 
-        {/* SECTION 5 · REAL TUNNEL PHOTO EVIDENCE & HUMAN-IN-THE-LOOP GATE (builds · #F4F7FB) */}
+        {/* SECTION 5 · REAL TUNNEL PHOTO EVIDENCE & HUMAN-IN-THE-LOOP GATE (builds · #F8FAFC) */}
         <RevealSection
           id="vision-evidence"
-          className="border-b border-[#DCE3EE] bg-[#F4F7FB] py-20 sm:py-24"
+          className="border-b border-[#E2E8F0] bg-[#F8FAFC] py-20 sm:py-24"
         >
           <div className="mx-auto max-w-[1220px] px-5 sm:px-8">
             <div className="flex flex-col justify-between gap-5 md:flex-row md:items-end">
               <div className="max-w-[760px]">
-                <h2 className="text-[clamp(24px,2.6vw,34px)] font-bold leading-[1.25] tracking-[-0.015em] text-[#0E1726]">
+                <h2 className="text-[clamp(24px,2.6vw,34px)] font-bold leading-[1.25] tracking-[-0.015em] text-[#0F172A]">
                   真实隧道病害实拍测量，无标尺绝不编造尺寸
                 </h2>
                 <p className="mt-3 text-[15px] leading-[1.7] text-[#475569]">
@@ -584,7 +584,7 @@ export const App: React.FC = () => {
               {/* Filter controls with honest idle reset state */}
               <div className="flex flex-wrap items-center gap-2">
                 <div
-                  className="inline-flex items-center rounded-[10px] border border-[#DCE3EE] bg-white p-1"
+                  className="inline-flex items-center rounded-[10px] border border-[#E2E8F0] bg-white p-1"
                   role="group"
                   aria-label="筛选实拍病害样本"
                 >
@@ -611,7 +611,7 @@ export const App: React.FC = () => {
                         className={`tc-btn min-h-[38px] rounded-[8px] px-3 py-1.5 text-[14px] font-medium tabular-nums ${
                           active
                             ? 'bg-[#2563EB] text-white'
-                            : 'text-[#475569] hover:bg-[#EEF3F9] hover:text-[#0E1726]'
+                            : 'text-[#475569] hover:bg-[#F5F7FA] hover:text-[#0F172A]'
                         }`}
                       >
                         {chip.label}
@@ -620,19 +620,16 @@ export const App: React.FC = () => {
                   })}
                 </div>
 
-                <button
-                  type="button"
-                  disabled={visionFilter === 'all'}
-                  onClick={() => handleSelectVisionFilter('all')}
-                  className={`tc-btn inline-flex min-h-[42px] items-center gap-1.5 rounded-[8px] border px-3.5 py-1.5 text-[14px] font-medium ${
-                    visionFilter === 'all'
-                      ? 'cursor-default border-[#DCE3EE] bg-[#EEF3F9] text-[#94A3B8]'
-                      : 'border-[#CBD5E1] bg-white text-[#0E1726] hover:bg-[#EEF3F9]'
-                  }`}
-                >
-                  <SlidersHorizontal className="h-4 w-4 shrink-0" aria-hidden="true" />
-                  <span>重置筛选</span>
-                </button>
+                {visionFilter !== 'all' && (
+                  <button
+                    type="button"
+                    onClick={() => handleSelectVisionFilter('all')}
+                    className="tc-btn inline-flex min-h-[42px] items-center gap-1.5 rounded-[8px] border border-[#CBD5E1] bg-white px-3.5 py-1.5 text-[14px] font-medium text-[#0F172A] hover:bg-[#F5F7FA]"
+                  >
+                    <SlidersHorizontal className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    <span>重置筛选</span>
+                  </button>
+                )}
               </div>
             </div>
 
@@ -759,7 +756,7 @@ export const App: React.FC = () => {
                       className={`tc-btn flex w-full items-start gap-3.5 rounded-[12px] border p-3.5 text-left ${
                         selected
                           ? 'border-[#2563EB] bg-white shadow-[0_8px_24px_-16px_rgba(37,99,235,0.4)]'
-                          : 'border-[#DCE3EE] bg-white/80 hover:border-[#94A3B8] hover:bg-white'
+                          : 'border-[#E2E8F0] bg-white/80 hover:border-[#94A3B8] hover:bg-white'
                       }`}
                     >
                       <img
@@ -767,7 +764,7 @@ export const App: React.FC = () => {
                         alt=""
                         loading="lazy"
                         decoding="async"
-                        className="h-16 w-20 shrink-0 rounded-[8px] border border-[#DCE3EE] bg-[#131B29] object-cover"
+                        className="h-16 w-20 shrink-0 rounded-[8px] border border-[#E2E8F0] bg-[#131B29] object-cover"
                       />
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center justify-between gap-1.5">
@@ -780,7 +777,7 @@ export const App: React.FC = () => {
                             </span>
                           )}
                         </div>
-                        <p className="mt-1 text-[14px] font-semibold text-[#0E1726]">{item.title}</p>
+                        <p className="mt-1 text-[14px] font-semibold text-[#0F172A]">{item.title}</p>
                         <p className="mt-0.5 text-[13px] text-[#526075]">{item.category}</p>
                       </div>
                     </button>
@@ -794,12 +791,12 @@ export const App: React.FC = () => {
         {/* SECTION 6 · DUAL GOLDEN BENCHMARK & 4-LEVEL TRACEABILITY (builds · #FFFFFF · Dense) */}
         <RevealSection
           id="truth-bench"
-          className="border-b border-[#DCE3EE] bg-[#FFFFFF] py-20 sm:py-24"
+          className="border-b border-[#E2E8F0] bg-[#FFFFFF] py-20 sm:py-24"
         >
           <div className="mx-auto max-w-[1220px] px-5 sm:px-8">
             <div className="flex flex-col justify-between gap-5 md:flex-row md:items-end">
               <div className="max-w-[700px]">
-                <h2 className="text-[clamp(24px,2.6vw,34px)] font-bold leading-[1.25] tracking-[-0.015em] text-[#0E1726]">
+                <h2 className="text-[clamp(24px,2.6vw,34px)] font-bold leading-[1.25] tracking-[-0.015em] text-[#0F172A]">
                   双黄金算例并行验算，每一项数字均可四级穿透溯源
                 </h2>
                 <p className="mt-3 text-[15px] leading-[1.7] text-[#475569]">
@@ -836,7 +833,7 @@ export const App: React.FC = () => {
             </div>
 
             {/* Active benchmark readout (direct deep-link to workbench preset) */}
-            <div className="panel-swap mt-8 border-t border-[#E2E8F0] pt-6">
+            <div key={activeBenchmark.id} className="panel-swap mt-8 border-t border-[#E2E8F0] pt-6">
               <div className="flex flex-col justify-between gap-3 pb-5 md:flex-row md:items-end">
                 <div>
                   <h3 className="text-[19px] font-bold text-[#0F172A]">{activeBenchmark.title}</h3>
@@ -847,8 +844,8 @@ export const App: React.FC = () => {
                   <a
                     href={
                       activeBenchmark.id === 'case582'
-                        ? '/?preset=case2_shanghai582'
-                        : '/?preset=case1_cecs81'
+                        ? '/app/?preset=case2_shanghai582'
+                        : '/app/?preset=case1_cecs81'
                     }
                     className="tc-btn inline-flex min-h-[44px] items-center gap-1.5 rounded-[8px] border border-[#BFDBFE] bg-[#EFF6FF] px-3.5 py-1.5 text-[13.5px] font-semibold text-[#1D4ED8] hover:bg-[#DBEAFE] sm:min-h-[36px]"
                   >
@@ -867,10 +864,10 @@ export const App: React.FC = () => {
                 {activeBenchmark.headlineStats.map((stat) => (
                   <div
                     key={stat.label}
-                    className="rounded-[10px] border border-[#DCE3EE] bg-white p-4"
+                    className="rounded-[10px] border border-[#E2E8F0] bg-white p-4"
                   >
                     <dt className="text-[13px] font-medium text-[#526075]">{stat.label}</dt>
-                    <dd className="mt-1.5 font-mono text-[24px] font-bold text-[#0E1726] tabular-nums">
+                    <dd className="mt-1.5 font-mono text-[24px] font-bold text-[#0F172A] tabular-nums">
                       {stat.value}
                     </dd>
                     <p className="mt-1 text-[13px] text-[#475569]">{stat.detail}</p>
@@ -880,11 +877,11 @@ export const App: React.FC = () => {
 
               {/* Sections table + engineering corrections side by side */}
               <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-12">
-                <div className="overflow-hidden rounded-[10px] border border-[#DCE3EE] bg-white lg:col-span-7">
-                  <div className="border-b border-[#DCE3EE] bg-[#EEF3F9] px-4 py-3 text-[13px] font-semibold text-[#475569]">
+                <div className="overflow-hidden rounded-[10px] border border-[#E2E8F0] bg-white lg:col-span-7">
+                  <div className="border-b border-[#E2E8F0] bg-[#F5F7FA] px-4 py-3 text-[13px] font-semibold text-[#475569]">
                     对策区段与体系判定明细
                   </div>
-                  <div className="divide-y divide-[#DCE3EE]">
+                  <div className="divide-y divide-[#E2E8F0]">
                     {activeBenchmark.sections.map((sec) => (
                       <div
                         key={sec.range}
@@ -892,7 +889,7 @@ export const App: React.FC = () => {
                       >
                         <div>
                           <div className="flex flex-wrap items-center gap-2">
-                            <span className="font-mono text-[14px] font-bold text-[#0E1726] tabular-nums">
+                            <span className="font-mono text-[14px] font-bold text-[#0F172A] tabular-nums">
                               {sec.range}
                             </span>
                             <span
@@ -913,15 +910,15 @@ export const App: React.FC = () => {
                   </div>
                 </div>
 
-                <div className="overflow-hidden rounded-[10px] border border-[#DCE3EE] bg-white lg:col-span-5">
-                  <div className="flex items-center gap-2 border-b border-[#DCE3EE] bg-[#EEF3F9] px-4 py-3 text-[13px] font-semibold text-[#475569]">
+                <div className="overflow-hidden rounded-[10px] border border-[#E2E8F0] bg-white lg:col-span-5">
+                  <div className="flex items-center gap-2 border-b border-[#E2E8F0] bg-[#F5F7FA] px-4 py-3 text-[13px] font-semibold text-[#475569]">
                     <Scale className="h-4 w-4 shrink-0 text-[#2563EB]" aria-hidden="true" />
                     <span>内置规范与论文勘误清单</span>
                   </div>
-                  <ul className="divide-y divide-[#DCE3EE]">
+                  <ul className="divide-y divide-[#E2E8F0]">
                     {activeBenchmark.corrections.map((corr) => (
                       <li key={corr.title} className="px-4 py-3.5">
-                        <p className="text-[14px] font-bold text-[#0E1726]">{corr.title}</p>
+                        <p className="text-[14px] font-bold text-[#0F172A]">{corr.title}</p>
                         <div className="mt-1.5 flex flex-wrap items-center gap-2 font-mono text-[13px] tabular-nums">
                           <span className="rounded bg-[#FEF2F2] px-2 py-0.5 text-[#B91C1C] line-through">
                             {corr.wrongValue}
@@ -942,11 +939,11 @@ export const App: React.FC = () => {
             </div>
 
             {/* 4-Level Traceability Interactive Strip */}
-            <div className="mt-10 rounded-[14px] border border-[#DCE3EE] bg-white p-5 sm:p-6">
-              <div className="flex flex-col justify-between gap-4 border-b border-[#DCE3EE] pb-4 md:flex-row md:items-center">
+            <div className="mt-10 rounded-[14px] border border-[#E2E8F0] bg-white p-5 sm:p-6">
+              <div className="flex flex-col justify-between gap-4 border-b border-[#E2E8F0] pb-4 md:flex-row md:items-center">
                 <div className="flex items-center gap-2.5">
                   <Layers className="h-5 w-5 shrink-0 text-[#2563EB]" aria-hidden="true" />
-                  <h3 className="text-[18px] font-bold text-[#0E1726]">
+                  <h3 className="text-[18px] font-bold text-[#0F172A]">
                     点击体验四级穿透溯源链路
                   </h3>
                 </div>
@@ -967,7 +964,7 @@ export const App: React.FC = () => {
                         className={`tc-btn min-h-[38px] rounded-[8px] border px-3.5 py-1.5 text-[14px] font-medium ${
                           active
                             ? 'border-[#2563EB] bg-[#2563EB] text-white'
-                            : 'border-[#DCE3EE] bg-[#F4F7FB] text-[#475569] hover:border-[#94A3B8] hover:text-[#0E1726]'
+                            : 'border-[#E2E8F0] bg-[#F8FAFC] text-[#475569] hover:border-[#94A3B8] hover:text-[#0F172A]'
                         }`}
                       >
                         {level.tabLabel}
@@ -985,7 +982,7 @@ export const App: React.FC = () => {
                   <span className="inline-flex rounded-full border border-[#BFDBFE] bg-[#EFF6FF] px-3 py-0.5 text-[13px] font-semibold text-[#1D4ED8]">
                     {activeTrace.badge}
                   </span>
-                  <h4 className="mt-3 text-[17px] font-bold text-[#0E1726]">{activeTrace.title}</h4>
+                  <h4 className="mt-3 text-[17px] font-bold text-[#0F172A]">{activeTrace.title}</h4>
                   <p className="mt-2 text-[14px] leading-relaxed text-[#475569]">
                     {activeTrace.summary}
                   </p>
@@ -1003,13 +1000,13 @@ export const App: React.FC = () => {
           </div>
         </RevealSection>
 
-        {/* SECTION 7 · CALM LANDING CLOSE (lands · #EEF3F9 · Steady, clear handoff into workbench) */}
-        <RevealSection id="launch-close" className="bg-[#EEF3F9] py-20 sm:py-24">
+        {/* SECTION 7 · CALM LANDING CLOSE (lands · #F5F7FA · Steady, clear handoff into workbench) */}
+        <RevealSection id="launch-close" className="bg-[#F5F7FA] py-20 sm:py-24">
           <div className="mx-auto max-w-[1220px] px-5 sm:px-8">
             <div className="tc-panel rounded-[16px] p-7 sm:p-10">
               <div className="grid grid-cols-1 items-center gap-8 lg:grid-cols-12">
                 <div className="lg:col-span-7">
-                  <h2 className="text-[clamp(24px,2.5vw,32px)] font-bold leading-[1.3] text-[#0E1726]">
+                  <h2 className="text-[clamp(24px,2.5vw,32px)] font-bold leading-[1.3] text-[#0F172A]">
                     三页极简工作台，
                     <br className="hidden sm:inline" />
                     开箱运行 81 环与 582 环实测诊断
@@ -1022,19 +1019,19 @@ export const App: React.FC = () => {
                     <div className="flex items-start gap-2.5">
                       <FileCheck2 className="mt-0.5 h-4 w-4 shrink-0 text-[#2563EB]" aria-hidden="true" />
                       <span>
-                        <strong className="text-[#0E1726]">工作台</strong>：全景三维激光点云、二维管片展开、大白话四步协作与宽画幅照片人工确认。
+                        <strong className="text-[#0F172A]">工作台</strong>：全景三维激光点云、二维管片展开、大白话四步协作与宽画幅照片人工确认。
                       </span>
                     </div>
                     <div className="flex items-start gap-2.5">
                       <FileText className="mt-0.5 h-4 w-4 shrink-0 text-[#2563EB]" aria-hidden="true" />
                       <span>
-                        <strong className="text-[#0E1726]">评估报告</strong>：九段式国标完整中文报告、三体系分歧对比、点击数字四级溯源与脱机复算包下载。
+                        <strong className="text-[#0F172A]">评估报告</strong>：九段式国标完整中文报告、三体系分歧对比、点击数字四级溯源与脱机复算包下载。
                       </span>
                     </div>
                     <div className="flex items-start gap-2.5">
                       <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-[#2563EB]" aria-hidden="true" />
                       <span>
-                        <strong className="text-[#0E1726]">归档与工具</strong>：历史记录双运行比对、连续 3 轮一致性压测、查错演练、国标条款库与模型设置。
+                        <strong className="text-[#0F172A]">归档与工具</strong>：历史记录双运行比对、连续 3 轮一致性压测、查错演练、国标条款库与模型设置。
                       </span>
                     </div>
                   </div>
@@ -1042,7 +1039,7 @@ export const App: React.FC = () => {
 
                 <div className="flex flex-col gap-3 lg:col-span-5 lg:items-end">
                   <a
-                    href="/?preset=case1_cecs81"
+                    href="/app/?preset=case1_cecs81"
                     className="tc-btn inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-[8px] bg-[#2563EB] px-6 py-3 text-[15px] font-semibold text-white hover:bg-[#1D4ED8] sm:w-auto lg:min-w-[240px]"
                   >
                     <span>进入工作台体验 81 环</span>
@@ -1056,7 +1053,7 @@ export const App: React.FC = () => {
                     <span>查看脱机验证清单</span>
                   </button>
                   <a
-                    href="/"
+                    href="/app/"
                     className="tc-btn inline-flex min-h-[44px] w-full items-center justify-center text-[14px] font-semibold text-[#2563EB] hover:underline sm:w-auto"
                   >
                     或直接上传自有现场照片独立评估
@@ -1083,7 +1080,7 @@ export const App: React.FC = () => {
             <a href="#hero-top" className="inline-flex min-h-[44px] items-center hover:text-[#0F172A] sm:min-h-[36px]">
               返回顶部
             </a>
-            <a href="/?preset=case1_cecs81" className="inline-flex min-h-[44px] items-center font-semibold text-[#2563EB] hover:text-[#1D4ED8] sm:min-h-[36px]">
+            <a href="/app/?preset=case1_cecs81" className="inline-flex min-h-[44px] items-center font-semibold text-[#2563EB] hover:text-[#1D4ED8] sm:min-h-[36px]">
               进入工作台
             </a>
           </div>

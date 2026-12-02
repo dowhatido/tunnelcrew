@@ -448,9 +448,9 @@ def test_three_run_consistency_trace_artifacts_standalone_and_replay(test_env, t
     assert t112["code_start_line"] > 0 and t112["code_end_line"] >= t112["code_start_line"]
     assert "@rule" in t112["code_snippet"]
 
-    # 4. 四类产物白名单下载、sha256 一致、非法文件 404、脱机独立运行 calc_agent.py
+    # 4. 五类产物白名单下载、sha256 一致、非法文件 404、脱机独立运行 calc_agent.py
     art_map = {a["name"]: a for a in detail["artifacts"]}
-    assert set(art_map.keys()) == {"report.md", "calc_agent.py", "run.jsonl", "verify_result.json"}
+    assert set(art_map.keys()) == {"report.md", "calc_agent.py", "run.jsonl", "verify_result.json", "offline_bundle.zip"}
     downloaded_code = ""
     for name, meta in art_map.items():
         resp = client.get(f"/api/runs/{rid}/artifacts/{name}")
@@ -604,11 +604,12 @@ def test_reasoning_model_truncation_retry_and_no_cache_html(test_env, monkeypatc
     assert "JSON" not in err_text
     assert "规划智能体连续 2 次" in err_text
 
-    # 5. GET / 返回 no-cache 响应头（当 web/dist/index.html 存在时）
+    # 5. 统一 SPA（GET / 与 GET /app/）均返回 no-cache 响应头
     if (PROJECT_ROOT / "web" / "dist" / "index.html").is_file():
-        r_idx = client.get("/")
-        assert r_idx.status_code == 200
-        assert "no-cache" in r_idx.headers.get("cache-control", "").lower()
+        for path in ("/", "/app/"):
+            r_idx = client.get(path)
+            assert r_idx.status_code == 200
+            assert "no-cache" in r_idx.headers.get("cache-control", "").lower()
 
 
 def test_v3_security_sandbox_escapes_and_input_validation(test_env, tmp_path: Path) -> None:
@@ -896,3 +897,287 @@ def test_v31_gateway_ha_fallback_circuit_budget_cancel_and_paper_apis(
     assert stab["unique_hash_count"] == 1
     assert stab["max_ring_mismatch"] == 0
     assert len(stab["runs"]) == 3
+
+
+def test_route_migration_landing_root_workbench_app_and_cache_headers(
+    test_env, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """统一 SPA 路由验收：/ 与 /app/ 共用 web/dist，/evidence 托管实拍图，/landing 重定向，缓存头与 404。"""
+    import backend.app as app_module
+
+    _, client, _ = test_env
+
+    # 1. /landing 与 /landing/（含子路径与查询串）向后兼容 307 重定向到 /
+    r_l1 = client.get("/landing", follow_redirects=False)
+    assert r_l1.status_code in (302, 307)
+    assert r_l1.headers["location"] == "/"
+
+    r_l2 = client.get("/landing/", follow_redirects=False)
+    assert r_l2.status_code in (302, 307)
+    assert r_l2.headers["location"] == "/"
+
+    r_l3 = client.get("/landing/evidence/P01_raw.png", follow_redirects=False)
+    assert r_l3.status_code in (302, 307)
+    assert r_l3.headers["location"] == "/evidence/P01_raw.png"
+
+    # 旧版工作台深链 /?preset=... 兼容跳转 /app/?preset=...
+    r_deep = client.get("/?preset=case1_cecs81&tab=report", follow_redirects=False)
+    assert r_deep.status_code in (302, 307)
+    assert r_deep.headers["location"] == "/app/?preset=case1_cecs81&tab=report"
+
+    # 2. 真实实拍证据图 /evidence/P01_raw.png 返回 200 与缓存头
+    if (PROJECT_ROOT / "landing" / "public" / "evidence" / "P01_raw.png").is_file():
+        r_real_ev = client.get("/evidence/P01_raw.png")
+        assert r_real_ev.status_code == 200
+        assert "max-age=86400" in r_real_ev.headers.get("cache-control", "")
+        assert r_real_ev.headers.get("x-content-type-options") == "nosniff"
+
+    # 3. 使用隔离的 web/dist 与 evidence 目录验证统一 SPA 托管、SPA 回退、Cache-Control 与 404
+    fake_web = tmp_path / "web_dist"
+    (fake_web / "assets").mkdir(parents=True)
+    (fake_web / "media").mkdir(parents=True)
+    (fake_web / "index.html").write_text("<html><title>TunnelCrewUnifiedSPA</title></html>", encoding="utf-8")
+    (fake_web / "assets" / "app-xyz.js").write_text("console.log('unified');", encoding="utf-8")
+    (fake_web / "media" / "hero.mp4").write_bytes(b"\x00\x00\x00\x18ftypmp42")
+
+    fake_evidence = tmp_path / "evidence"
+    fake_evidence.mkdir(parents=True)
+    (fake_evidence / "P01_raw.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+
+    monkeypatch.setattr(app_module, "WEB_DIST_DIR", fake_web)
+    monkeypatch.setattr(app_module, "EVIDENCE_DIR", fake_evidence)
+
+    # 根路径 /、/app、/app/ 与 SPA 子路由统一返回 web/dist/index.html（无刷共享 3D 变形底座）
+    for spa_path in ("/", "/app", "/app/", "/app/report"):
+        r_spa = client.get(spa_path)
+        assert r_spa.status_code == 200
+        assert "TunnelCrewUnifiedSPA" in r_spa.text
+        assert "no-cache" in r_spa.headers.get("cache-control", "").lower()
+
+    # 静态资产缓存头（assets immutable、evidence/media max-age=86400）
+    r_wa = client.get("/assets/app-xyz.js")
+    assert r_wa.status_code == 200
+    assert "immutable" in r_wa.headers.get("cache-control", "")
+    assert r_wa.headers.get("x-content-type-options") == "nosniff"
+
+    r_ev = client.get("/evidence/P01_raw.png")
+    assert r_ev.status_code == 200
+    assert "max-age=86400" in r_ev.headers.get("cache-control", "")
+    assert r_ev.headers.get("x-content-type-options") == "nosniff"
+
+    r_md = client.get("/media/hero.mp4")
+    assert r_md.status_code == 200
+    assert "max-age=86400" in r_md.headers.get("cache-control", "")
+
+    # 缺失静态资产、路径穿越与未知 /api 必须显式返回 404（绝不返回 200 HTML）
+    for missing in (
+        "/assets/missing.js",
+        "/evidence/missing.png",
+        "/media/missing.mp4",
+        "/app/assets/missing.js",
+        "/api/nonexistent-endpoint",
+    ):
+        assert client.get(missing).status_code == 404
+
+
+def test_uploaded_dataset_full_step2_and_step3_pipeline(test_env) -> None:
+    """Phase 3 纯文件夹上传流程回归：用户上传的 CSV（upload_xxxxxxxx）全链路贯通诊断、四级溯源、TSI 41 组重拟合与 3 轮一致性压测。"""
+    _, client, _ = test_env
+
+    csv_path = PROJECT_ROOT / "data" / "datasets" / "case1_cecs81.csv"
+    r_up = client.post(
+        "/api/datasets",
+        files={"file": (csv_path.name, csv_path.read_bytes(), "text/csv")},
+        data={"name": "01_81环检测测试集"},
+    )
+    assert r_up.status_code == 200
+    ds = r_up.json()["dataset"]
+    ds_id = ds["dataset_id"]
+    assert ds_id.startswith("upload_")
+    assert ds["ring_count"] == 81
+
+    # 1. Step 2: 发起完整诊断并验证交付与四级溯源（ring:112）
+    r_run = client.post("/api/runs", json={"dataset_id": ds_id, "use_deterministic": True})
+    assert r_run.status_code == 200
+    run_id = r_run.json()["run_id"]
+    deadline = time.monotonic() + 15.0
+    det: dict = {}
+    while time.monotonic() < deadline:
+        det = client.get(f"/api/runs/{run_id}/detail").json()
+        if det["run"]["status"] in ("DELIVERED", "FAILED"):
+            break
+        time.sleep(0.05)
+    assert det["run"]["status"] == "DELIVERED"
+    assert det["result"]["interval_level"] == 5
+    tr = client.get(f"/api/runs/{run_id}/trace").json()
+    assert "ring:112" in tr["traces"]
+
+    # 2. Step 3a: 对上传测试集执行 TSI 40→41 组 PLS 系数重拟合
+    r_pls = client.post(
+        "/api/methods/tsi-pls-refit",
+        json={"dataset_id": ds_id, "extra_tsr": 4.15},
+    )
+    assert r_pls.status_code == 200
+    pls = r_pls.json()
+    assert pls["baseline_40"]["n_samples"] == 40
+    assert pls["refit_41"]["n_samples"] == 41
+    assert len(pls["features"]) == 6
+    assert pls["predicted_tsi_40"] is not None and pls["predicted_tsi_41"] is not None
+
+    # 3. Step 3b: 对上传测试集执行连续多轮确定性稳定性压测
+    r_stab = client.post(
+        "/api/runs/stability-benchmark",
+        json={"dataset_id": ds_id, "repeats": 2},
+    )
+    assert r_stab.status_code == 200
+    stab = r_stab.json()
+    assert stab["all_identical"] is True
+    assert stab["max_ring_mismatch"] == 0
+    assert len(stab["runs"]) == 2
+
+
+def test_vision_auto_accept_skips_hitl_and_delivers_directly(test_env) -> None:
+    """演示全自动放行回归：auto_accept=True 与 auto_accept_vision=True 跳过人工复核门禁直达 DELIVERED。"""
+    _, client, _ = test_env
+
+    # 1. 上传真实病害照片（含红线剥落图）并传 auto_accept=true -> 真实运行测量且自动放行
+    img_fp = PROJECT_ROOT / "data" / "demo_photos" / "raw" / "spalling_01_rebar.jpg"
+    r_up = client.post(
+        "/api/vision/analyze",
+        files={"file": (img_fp.name, img_fp.read_bytes(), "image/jpeg")},
+        data={
+            "ring_id": "152",
+            "block_id": "F",
+            "mm_per_pixel": "0.35",
+            "auto_accept": "true",
+        },
+    )
+    assert r_up.status_code == 200
+    v_up = r_up.json()
+    assert v_up["needs_confirm"] is False
+    assert v_up["status"] == "AUTO_ACCEPTED"
+    assert v_up["annotated_url"].startswith("/api/vision/annotated/")
+    assert v_up["review_notes"] != ""
+
+    # 2. 同时混入一个默认 PENDING_CONFIRM 的 P06，开启 auto_accept_vision=True -> 0 次进入 AWAITING_VISION_CONFIRM 直达 DELIVERED
+    r_run = client.post(
+        "/api/runs",
+        json={
+            "dataset_id": "case3_boundary_redline",
+            "photo_ids": [v_up["photo_id"], "P06"],
+            "use_deterministic": True,
+            "auto_accept_vision": True,
+        },
+    )
+    assert r_run.status_code == 200
+    run_id = r_run.json()["run_id"]
+
+    deadline = time.monotonic() + 15.0
+    det: dict = {}
+    while time.monotonic() < deadline:
+        det = client.get(f"/api/runs/{run_id}/detail").json()
+        if det["run"]["status"] in ("DELIVERED", "FAILED"):
+            break
+        time.sleep(0.05)
+
+    assert det["run"]["status"] == "DELIVERED"
+    assert len(det["vision_items"]) == 2
+    assert all(it["status"] == "AUTO_ACCEPTED" and it["needs_confirm"] is False for it in det["vision_items"])
+    # 验证事件流全程未触发 vision.pending
+    sse_text = client.get(f"/api/runs/{run_id}/events").text
+    assert "event: vision.pending" not in sse_text
+
+
+def test_p02_sandbox_blocks_sdk_path_and_fs_audit_events(tmp_path: Path) -> None:
+    """P0-2 沙箱加固回归：封堵 sdk.Path 透出、新增 AST 危险属性拦截与 AuditHook 目录枚举/删除拦截。"""
+    from backend import tunnel_sdk as sdk
+
+    # 1. tunnel_sdk 不再在模块顶层暴露 Path
+    assert not hasattr(sdk, "Path")
+
+    # 2. AST 门禁拦截 Path / iterdir / unlink / read_text / write_text
+    for bad_code in (
+        "import tunnel_sdk as sdk\np = sdk.Path('/')\n",
+        "import tunnel_sdk as sdk\nx = sdk.load_json_file('input.json')\nx.read_text()\n",
+        "x = [].iterdir()\n",
+        "x = [].unlink()\n",
+    ):
+        chk = ast_sandbox.check_ast_safety(bad_code)
+        assert chk["passed"] is False, f"Expected AST block for: {bad_code}"
+
+    # 3. 运行时 AuditHook 拦截 os.listdir / os.unlink 等文件系统操作（即便绕过 AST 直接进沙箱）
+    sb_dir = tmp_path / "sb_p02"
+    sb_dir.mkdir(parents=True, exist_ok=True)
+    res_list = ast_sandbox.run_in_sandbox(
+        "import os\nos.listdir('.')\n",
+        sb_dir,
+        {},
+        {},
+        timeout_s=5.0,
+    )
+    assert res_list["ok"] is False
+    assert "PermissionError" in (res_list.get("stderr") or "") or "拦截" in (res_list.get("stderr") or "")
+
+
+def test_p03_start_run_error_releases_lock_and_artifacts_ready(test_env, monkeypatch: pytest.MonkeyPatch) -> None:
+    """P0-3 原子交付与防 409 死锁回归：start_run 中途异常立即释锁；DELIVERED 含完整 5 产物且 run.jsonl 含 deliver.done。"""
+    app, client, _ = test_env
+    orch = app.state.orchestrator
+
+    # 1. 模拟 resolve_photo_list 在抢锁后抛异常 -> 必须立即释放 _active_run_id，不得触发永久 409
+    def _boom(*args, **kwargs):
+        raise RuntimeError("simulated vision init failure")
+
+    monkeypatch.setattr(app.state.vision, "resolve_photo_list", _boom)
+    with pytest.raises(RuntimeError, match="simulated vision init failure"):
+        orch.start_run("case1_cecs81", use_deterministic=True, blocking=False)
+    assert orch.active_run_id is None
+    monkeypatch.undo()
+
+    # 2. 紧接着再次发起正常诊断成功完成，且 5 类产物（含 offline_bundle.zip）与 run.jsonl（含 deliver.done）均已落盘且 sha256 一致
+    started = orch.start_run("case1_cecs81", use_deterministic=True, blocking=True)
+    rid = started["run_id"]
+    det = client.get(f"/api/runs/{rid}/detail").json()
+    assert det["run"]["status"] == "DELIVERED"
+    assert det["report_md"] and len(det["report_md"]) > 200
+    art_map = {a["name"]: a for a in det["artifacts"]}
+    assert set(art_map.keys()) == {"report.md", "calc_agent.py", "run.jsonl", "verify_result.json", "offline_bundle.zip"}
+
+    for name, meta in art_map.items():
+        resp = client.get(f"/api/runs/{rid}/artifacts/{name}")
+        assert resp.status_code == 200
+        assert hashlib.sha256(resp.content).hexdigest() == meta["sha256"]
+        if name == "run.jsonl":
+            assert "deliver.done" in resp.text
+
+
+def test_p12_spalling_zero_noncontiguous_rings_and_normal_defect() -> None:
+    """P1-2 算法边界回归：剥落 0.0 判 1 级、非连续环号不跨断号误合并、normal 无病害判 1 级不报 UNKNOWN。"""
+    from backend import tunnel_sdk as sdk
+
+    rules = rules_loader.load_rules("cecs788_v1.0")
+
+    # 1. 剥落显式 0.0 -> 1 级；全 None -> 默认 2 级
+    rec_zero = {"defect_type": "spalling", "diameter_mm": 0.0, "depth_mm": None, "area_m2": None}
+    rec_none = {"defect_type": "spalling", "diameter_mm": None, "depth_mm": None, "area_m2": None}
+    g_sdk_z, r_sdk_z, _ = sdk.grade_single_defect(rec_zero, rules, "staggered", 6200.0)
+    g_ora_z, r_ora_z, _ = calc_oracle._grade_single_defect(rec_zero, rules, "staggered", 6200.0)
+    assert g_sdk_z == 1 and g_ora_z == 1 and r_sdk_z == "T/CECS788-B.0.3" and r_ora_z == "T/CECS788-B.0.3"
+
+    g_sdk_n, _, _ = sdk.grade_single_defect(rec_none, rules, "staggered", 6200.0)
+    g_ora_n, _, _ = calc_oracle._grade_single_defect(rec_none, rules, "staggered", 6200.0)
+    assert g_sdk_n == 2 and g_ora_n == 2
+
+    # 2. 非连续环号（10 与 100 相距 89 环 >> max_gap=5）严禁误合并为一段
+    secs = sdk.merge_countermeasure_sections([(10, 5), (100, 5)], outer_diameter_mm=6200.0, ring_width_mm=1200.0)
+    assert len(secs) == 2
+    assert (secs[0]["start_ring"], secs[0]["end_ring"]) == (10, 10)
+    assert (secs[1]["start_ring"], secs[1]["end_ring"]) == (100, 100)
+
+    # 3. normal 无病害在 SDK 与 Oracle 均判 1 级且不报 T/CECS788-UNKNOWN
+    for alias in ("normal", "正常", "正常无病害", "无病害"):
+        rec_ok = {"defect_type": alias}
+        gs, rs, _ = sdk.grade_single_defect(rec_ok, rules, "staggered", 6200.0)
+        go, ro, _ = calc_oracle._grade_single_defect(rec_ok, rules, "staggered", 6200.0)
+        assert gs == 1 and go == 1
+        assert rs == "T/CECS788-5.0.4" and ro == "T/CECS788-5.0.4"

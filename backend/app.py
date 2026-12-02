@@ -14,7 +14,6 @@ from urllib.parse import urlparse
 import uvicorn
 from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, StreamingResponse
-from fastapi.staticfiles import StaticFiles
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from backend import rules_loader, tunnel_sdk
@@ -26,6 +25,7 @@ from backend.vision import DEMO_RAW_DIR, VISION_OUT_DIR, VisionService
 
 WEB_DIST_DIR = PROJECT_ROOT / "web" / "dist"
 LANDING_DIST_DIR = PROJECT_ROOT / "landing" / "dist"
+EVIDENCE_DIR = PROJECT_ROOT / "landing" / "public" / "evidence"
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1", "[::1]", "testserver"})
 
 
@@ -299,6 +299,8 @@ def create_app(
             content = await up.read()  # type: ignore[union-attr]
             ring_id_u = _parse_ring_id(ring_raw, default=112)
             assert ring_id_u is not None
+            auto_accept_raw = str(form.get("auto_accept") or "").strip().lower()
+            auto_accept = auto_accept_raw in ("true", "1", "yes")
             try:
                 return vision.analyze_upload(
                     getattr(up, "filename", "upload.png") or "upload.png",
@@ -306,6 +308,7 @@ def create_app(
                     ring_id=ring_id_u,
                     block_id=block_id,
                     mm_per_pixel=mm_per_px,
+                    auto_accept=auto_accept,
                 )
             except ValueError as exc:
                 raise HTTPException(status_code=400, detail=str(exc))
@@ -355,6 +358,7 @@ def create_app(
         host_hdr = (request.headers.get("host") or "").split(":")[0].lower()
         use_det = bool(body.get("use_deterministic", False)) and host_hdr == "testserver"
         force_unfix = bool(body.get("force_unfixable", False))
+        auto_accept_vision = bool(body.get("auto_accept_vision", False))
         try:
             return orchestrator.start_run(
                 dataset_id,
@@ -363,6 +367,7 @@ def create_app(
                 fault_mode=fault_mode,
                 use_deterministic=use_det,
                 force_unfixable=force_unfix,
+                auto_accept_vision=auto_accept_vision,
                 blocking=False,
             )
         except BusyRunError as exc:
@@ -456,9 +461,13 @@ def create_app(
                 ds_bundle = datasets.get_dataset(str(body["dataset_id"]).strip())
                 payload = ds_bundle["payload"]
                 outer_d = float(payload.get("outer_diameter_mm") or 6200.0)
+                records = payload.get("records") or []
+                ring_ids = payload.get("all_rings") or sorted(
+                    {int(rec["ring_id"]) for rec in records if rec.get("ring_id") is not None}
+                )
                 sm = payload.get("summary_metrics") or tunnel_sdk.derive_summary_metrics(
-                    [{"ring_id": r} for r in (payload.get("all_rings") or [])],
-                    payload.get("records") or [],
+                    [{"ring_id": r} for r in ring_ids],
+                    records,
                     outer_d,
                 )
                 raw_t = sm.get("tsi") or sm.get("tsi_inputs") or {}
@@ -706,30 +715,35 @@ def create_app(
             },
         )
 
-    # ---------------- 8. 静态托管落地页 landing/dist/ 与工作台 web/dist/ ----------------
-    @app.get("/landing")
-    def redirect_landing() -> RedirectResponse:
-        return RedirectResponse(url="/landing/", status_code=307)
+    # ---------------- 8. 统一 SPA 静态托管（web/dist 承载 / 与 /app/）与实拍证据静态目录 ----------------
+    def _build_static_headers(rel_path: str) -> dict[str, str]:
+        headers = {"X-Content-Type-Options": "nosniff"}
+        if rel_path.startswith("assets/"):
+            headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        elif rel_path.startswith(("evidence/", "media/")):
+            headers["Cache-Control"] = "public, max-age=86400"
+        return headers
 
-    @app.get("/landing/{sub_path:path}")
-    def serve_landing(sub_path: str) -> Any:
-        if LANDING_DIST_DIR.is_dir():
-            if sub_path:
-                cand = (LANDING_DIST_DIR / sub_path).resolve()
-                if cand.is_relative_to(LANDING_DIST_DIR.resolve()) and cand.is_file():
-                    headers = {"X-Content-Type-Options": "nosniff"}
-                    if sub_path.startswith("assets/"):
-                        headers["Cache-Control"] = "public, max-age=31536000, immutable"
-                    elif sub_path.startswith("evidence/"):
-                        headers["Cache-Control"] = "public, max-age=86400"
-                    return FileResponse(cand, headers=headers)
+    def _serve_spa_dir(
+        dist_dir: Path,
+        sub_path: str,
+        *,
+        empty_message: str,
+        empty_status: int = 200,
+    ) -> Any:
+        if dist_dir.is_dir():
+            rel = sub_path.lstrip("/")
+            if rel:
+                cand = (dist_dir / rel).resolve()
+                if cand.is_relative_to(dist_dir.resolve()) and cand.is_file():
+                    return FileResponse(cand, headers=_build_static_headers(rel))
                 # 缺失的静态资产文件显式返回 404，绝不静默返回 200 HTML
                 if (
-                    sub_path.startswith(("assets/", "evidence/"))
-                    or "." in Path(sub_path).name
+                    rel.startswith(("assets/", "evidence/", "media/"))
+                    or "." in Path(rel).name
                 ):
                     raise HTTPException(status_code=404, detail="请求的静态资源不存在")
-            index_fp = LANDING_DIST_DIR / "index.html"
+            index_fp = dist_dir / "index.html"
             if index_fp.is_file():
                 return FileResponse(
                     index_fp,
@@ -738,32 +752,67 @@ def create_app(
                         "X-Content-Type-Options": "nosniff",
                     },
                 )
-        return JSONResponse({"status": "ready", "message": "落地页静态资源待构建"}, status_code=404)
+        return JSONResponse({"status": "ready", "message": empty_message}, status_code=empty_status)
 
-    if (WEB_DIST_DIR / "assets").is_dir():
-        app.mount("/assets", StaticFiles(directory=str(WEB_DIST_DIR / "assets")), name="web-assets")
+    @app.get("/evidence/{file_path:path}")
+    def serve_evidence(file_path: str) -> FileResponse:
+        rel = file_path.lstrip("/")
+        if not rel or not EVIDENCE_DIR.is_dir():
+            raise HTTPException(status_code=404, detail="请求的实拍证据影像不存在")
+        cand = (EVIDENCE_DIR / rel).resolve()
+        if not cand.is_relative_to(EVIDENCE_DIR.resolve()) or not cand.is_file():
+            raise HTTPException(status_code=404, detail="请求的实拍证据影像不存在")
+        return FileResponse(
+            cand,
+            headers={
+                "Cache-Control": "public, max-age=86400",
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
+
+    @app.get("/landing")
+    def redirect_landing_root(request: Request) -> RedirectResponse:
+        target = f"/?{request.url.query}" if request.url.query else "/"
+        return RedirectResponse(url=target, status_code=307)
+
+    @app.get("/landing/{sub_path:path}")
+    def redirect_landing_sub(sub_path: str, request: Request) -> RedirectResponse:
+        clean_sub = sub_path.lstrip("/")
+        base_target = f"/{clean_sub}" if clean_sub else "/"
+        target = f"{base_target}?{request.url.query}" if request.url.query else base_target
+        return RedirectResponse(url=target, status_code=307)
+
+    @app.get("/app")
+    def serve_workbench_root() -> Any:
+        return _serve_spa_dir(
+            WEB_DIST_DIR,
+            "",
+            empty_message="后端服务运行中，前端静态资源待构建",
+            empty_status=200,
+        )
+
+    @app.get("/app/{sub_path:path}")
+    def serve_workbench(sub_path: str) -> Any:
+        return _serve_spa_dir(
+            WEB_DIST_DIR,
+            sub_path,
+            empty_message="后端服务运行中，前端静态资源待构建",
+            empty_status=200,
+        )
 
     @app.get("/{full_path:path}")
-    def serve_spa(full_path: str) -> Any:
-        if full_path.startswith("api/"):
+    def serve_unified_spa(full_path: str, request: Request) -> Any:
+        if full_path == "api" or full_path.startswith("api/"):
             raise HTTPException(status_code=404, detail="请求的服务路径不存在")
-        if WEB_DIST_DIR.is_dir():
-            if full_path:
-                cand = (WEB_DIST_DIR / full_path).resolve()
-                if cand.is_relative_to(WEB_DIST_DIR.resolve()) and cand.is_file():
-                    return FileResponse(cand, headers={"X-Content-Type-Options": "nosniff"})
-                if "." in Path(full_path).name:
-                    raise HTTPException(status_code=404, detail="请求的静态资源不存在")
-            index_fp = WEB_DIST_DIR / "index.html"
-            if index_fp.is_file():
-                return FileResponse(
-                    index_fp,
-                    headers={
-                        "Cache-Control": "no-cache, must-revalidate",
-                        "X-Content-Type-Options": "nosniff",
-                    },
-                )
-        return JSONResponse({"status": "ready", "message": "后端服务运行中，前端静态资源待构建"})
+        # 兼容旧版工作台直达链接 /?preset=... 或 /?tab=... -> 自动跳转至 /app/
+        if full_path == "" and ("preset" in request.query_params or "tab" in request.query_params):
+            return RedirectResponse(url=f"/app/?{request.url.query}", status_code=307)
+        return _serve_spa_dir(
+            WEB_DIST_DIR,
+            full_path,
+            empty_message="后端服务运行中，前端静态资源待构建",
+            empty_status=200,
+        )
 
     return app
 

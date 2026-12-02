@@ -1,21 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import { GitCompare } from 'lucide-react';
 import type { DiffResponse } from '../../types';
+import { sanitizeEngineeringText } from '../../utils/sanitizeText';
 import { Badge, Button, EmptyState, NativeDialog } from '../ui/Primitives';
 
 export interface CodeDiffDialogProps {
   open: boolean;
   onClose: () => void;
   diffData: DiffResponse | null;
-}
-
-function cleanReviewText(raw: string): string {
-  return raw
-    .replace(/E-401|E-201|E-301|E-104|E-001/g, '')
-    .replace(/自愈/g, '自动查错重算')
-    .replace(/沙箱/g, '隔离环境')
-    .replace(/对拍/g, '核对')
-    .trim();
 }
 
 export const CodeDiffDialog: React.FC<CodeDiffDialogProps> = ({ open, onClose, diffData }) => {
@@ -46,11 +38,11 @@ export const CodeDiffDialog: React.FC<CodeDiffDialogProps> = ({ open, onClose, d
       subtitle="查看审查智能体发现的问题，以及编程智能体各轮改写前后的代码差异"
       icon={<GitCompare className="h-5 w-5 text-[#2563EB]" />}
       maxWidthClass="max-w-[960px]"
-      footer={
-        <Button variant="primary" onClick={onClose}>
+      footer={(requestClose) => (
+        <Button variant="primary" onClick={requestClose}>
           关闭对比窗口
         </Button>
-      }
+      )}
     >
       {revisions.length === 0 ? (
         <EmptyState
@@ -71,8 +63,8 @@ export const CodeDiffDialog: React.FC<CodeDiffDialogProps> = ({ open, onClose, d
                     <span>第 {rev.round} 轮核对查出偏差</span>
                     <Badge tone="amber">已打回重写</Badge>
                   </div>
-                  <p className="mt-1.5">原因：{cleanReviewText(rev.root_cause)}</p>
-                  <p className="mt-1">修改要求：{cleanReviewText(rev.fix_instructions)}</p>
+                  <p className="mt-1.5">原因：{sanitizeEngineeringText(rev.root_cause)}</p>
+                  <p className="mt-1">修改要求：{sanitizeEngineeringText(rev.fix_instructions)}</p>
                 </div>
               ))}
             </div>

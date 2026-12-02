@@ -1,7 +1,15 @@
-import React, { useEffect, useState } from 'react';
-import { ArrowLeft, CheckCircle2, RotateCcw, XCircle } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  ArrowLeft,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  RotateCcw,
+  XCircle,
+} from 'lucide-react';
 import { DEFECT_TYPE_LABELS, REDLINE_OPTIONS } from '../../constants';
 import type { VisionEvidence } from '../../types';
+import { sanitizeEngineeringText } from '../../utils/sanitizeText';
 import { Badge, Button } from '../ui/Primitives';
 
 export interface VisionReviewBoxProps {
@@ -24,6 +32,8 @@ export interface VisionReviewBoxProps {
   ) => Promise<void>;
 }
 
+type InvalidField = 'scale' | 'width' | 'area' | null;
+
 export const VisionReviewBox: React.FC<VisionReviewBoxProps> = ({
   items,
   selectedPhotoId,
@@ -45,7 +55,12 @@ export const VisionReviewBox: React.FC<VisionReviewBoxProps> = ({
   const [redlineCode, setRedlineCode] = useState<string>('');
   const [note, setNote] = useState<string>('');
   const [formError, setFormError] = useState<string | null>(null);
+  const [invalidField, setInvalidField] = useState<InvalidField>(null);
   const [submitting, setSubmitting] = useState<boolean>(false);
+
+  const scaleInputRef = useRef<HTMLInputElement | null>(null);
+  const widthInputRef = useRef<HTMLInputElement | null>(null);
+  const areaInputRef = useRef<HTMLInputElement | null>(null);
 
   const activePhotoId = active?.photo_id ?? null;
   const activeStatus = active?.status ?? null;
@@ -61,6 +76,7 @@ export const VisionReviewBox: React.FC<VisionReviewBoxProps> = ({
     setRedlineCode(active.redline_flags?.[0] ?? '');
     setNote(active.confirm_note ?? '');
     setFormError(null);
+    setInvalidField(null);
     // 仅在切换照片或状态变更时重置表单，避免后台 SSE 推送冲掉工程师正在输入的草稿
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activePhotoId, activeStatus]);
@@ -76,6 +92,10 @@ export const VisionReviewBox: React.FC<VisionReviewBoxProps> = ({
     );
   }
 
+  const activeIdx = items.findIndex((v) => v.photo_id === active.photo_id);
+  const prevItem = activeIdx > 0 ? items[activeIdx - 1] : null;
+  const nextItem = activeIdx >= 0 && activeIdx < items.length - 1 ? items[activeIdx + 1] : null;
+
   const pendingList = items.filter((v) => v.needs_confirm && v.status === 'PENDING_CONFIRM');
   const autoPassedCount = items.filter(
     (v) => v.status === 'AUTO_ACCEPTED' || v.status === 'CONFIRMED'
@@ -85,12 +105,30 @@ export const VisionReviewBox: React.FC<VisionReviewBoxProps> = ({
   const canConfirm = active.status === 'PENDING_CONFIRM' || active.status === 'UPLOADED';
   const inputsDisabled = !canConfirm || !canMutateRun || submitting;
 
-  const parseNonNegative = (raw: string, label: string): number | null | 'invalid' => {
+  const sanitizedReasons = (active.confirm_reasons ?? [])
+    .map((r) => sanitizeEngineeringText(r))
+    .filter(Boolean);
+
+  const failField = (field: InvalidField, msg: string) => {
+    setFormError(msg);
+    setInvalidField(field);
+    requestAnimationFrame(() => {
+      if (field === 'scale') scaleInputRef.current?.focus();
+      else if (field === 'width') widthInputRef.current?.focus();
+      else if (field === 'area') areaInputRef.current?.focus();
+    });
+  };
+
+  const parseNonNegative = (
+    raw: string,
+    label: string,
+    field: InvalidField
+  ): number | null | 'invalid' => {
     const trimmed = raw.trim();
     if (!trimmed) return null;
     const val = Number(trimmed);
     if (!Number.isFinite(val) || val < 0) {
-      setFormError(`「${label}」必须为非负有效数字`);
+      failField(field, `「${label}」必须为非负有效数字`);
       return 'invalid';
     }
     return val;
@@ -98,24 +136,25 @@ export const VisionReviewBox: React.FC<VisionReviewBoxProps> = ({
 
   const handleAction = async (action: 'confirm' | 'reject' | 'reopen') => {
     setFormError(null);
+    setInvalidField(null);
     let parsedScale: number | null = null;
     let parsedWidth: number | null = null;
     let parsedArea: number | null = null;
 
     if (action === 'confirm') {
-      const s = parseNonNegative(mmPerPixel, '比例尺');
+      const s = parseNonNegative(mmPerPixel, '比例尺', 'scale');
       if (s === 'invalid') return;
       if (s === null) {
-        setFormError('确认前请填写比例尺（mm/像素）');
+        failField('scale', '确认前请填写比例尺（mm/像素）');
         return;
       }
       if (s <= 0) {
-        setFormError('比例尺（mm/像素）必须为大于 0 的数字');
+        failField('scale', '比例尺（mm/像素）必须为大于 0 的数字');
         return;
       }
-      const w = parseNonNegative(widthMm, '实测宽度');
+      const w = parseNonNegative(widthMm, '实测宽度', 'width');
       if (w === 'invalid') return;
-      const a = parseNonNegative(areaM2, '病害面积');
+      const a = parseNonNegative(areaM2, '病害面积', 'area');
       if (a === 'invalid') return;
       parsedScale = s;
       parsedWidth = w;
@@ -166,47 +205,74 @@ export const VisionReviewBox: React.FC<VisionReviewBoxProps> = ({
 
         {items.length > 1 && (
           <div className="flex flex-wrap items-center gap-2">
-            {items.map((it) => {
-              const isPending = it.needs_confirm && it.status === 'PENDING_CONFIRM';
-              const statusText =
-                it.status === 'CONFIRMED' || it.status === 'AUTO_ACCEPTED'
-                  ? '已通过'
-                  : it.status === 'REJECTED'
-                    ? '已排除'
-                    : isPending
-                      ? '待核实'
-                      : '待确认';
-              return (
-                <button
-                  key={it.photo_id}
-                  type="button"
-                  onClick={() => onSelectPhoto(it.photo_id)}
-                  className={`press-btn inline-flex min-h-[44px] items-center gap-1.5 rounded-[8px] border px-3 text-[13.5px] font-semibold tabular-nums sm:min-h-[36px] ${
-                    it.photo_id === active.photo_id
-                      ? 'border-[#2563EB] bg-[#EFF6FF] text-[#1D4ED8]'
-                      : 'border-[#E2E8F0] bg-[#F8FAFC] text-[#475569] hover:text-[#0F172A]'
-                  }`}
-                >
-                  <span>
-                    第 {it.ring_id} 环 · {it.title_zh || DEFECT_TYPE_LABELS[it.defect_type] || it.defect_type}
-                  </span>
-                  <span
-                    className={`rounded-full px-1.5 py-0.5 text-[13px] ${
-                      statusText === '已通过'
-                        ? 'bg-[#ECFDF5] text-[#047857]'
-                        : statusText === '已排除'
-                          ? 'bg-[#FEF2F2] text-[#B91C1C]'
-                          : 'bg-[#FFFBEB] text-[#92400E]'
-                    }`}
-                  >
-                    {statusText}
-                  </span>
-                </button>
-              );
-            })}
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={!prevItem}
+              onClick={() => prevItem && onSelectPhoto(prevItem.photo_id)}
+            >
+              <ChevronLeft className="h-4 w-4" />
+              <span>上一张</span>
+            </Button>
+            <span className="mono px-1 text-[13px] font-semibold text-[#475569]">
+              第 {Math.max(1, activeIdx + 1)} / {items.length} 张
+            </span>
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={!nextItem}
+              onClick={() => nextItem && onSelectPhoto(nextItem.photo_id)}
+            >
+              <span>下一张</span>
+              <ChevronRight className="h-4 w-4" />
+            </Button>
           </div>
         )}
       </div>
+
+      {items.length > 1 && (
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          {items.map((it) => {
+            const isPending = it.needs_confirm && it.status === 'PENDING_CONFIRM';
+            const statusText =
+              it.status === 'CONFIRMED' || it.status === 'AUTO_ACCEPTED'
+                ? '已通过'
+                : it.status === 'REJECTED'
+                  ? '已排除'
+                  : isPending
+                    ? '待核实'
+                    : '待确认';
+            return (
+              <button
+                key={it.photo_id}
+                type="button"
+                aria-pressed={it.photo_id === active.photo_id}
+                onClick={() => onSelectPhoto(it.photo_id)}
+                className={`press-btn inline-flex min-h-[44px] items-center gap-1.5 rounded-[8px] border px-3 text-[13.5px] font-semibold tabular-nums sm:min-h-[36px] ${
+                  it.photo_id === active.photo_id
+                    ? 'border-[#2563EB] bg-[#EFF6FF] text-[#1D4ED8]'
+                    : 'border-[#E2E8F0] bg-[#F8FAFC] text-[#475569] hover:text-[#0F172A]'
+                }`}
+              >
+                <span>
+                  第 {it.ring_id} 环 · {it.title_zh || DEFECT_TYPE_LABELS[it.defect_type] || it.defect_type}
+                </span>
+                <span
+                  className={`rounded-full px-1.5 py-0.5 text-[13px] ${
+                    statusText === '已通过'
+                      ? 'bg-[#ECFDF5] text-[#047857]'
+                      : statusText === '已排除'
+                        ? 'bg-[#FEF2F2] text-[#B91C1C]'
+                        : 'bg-[#FFFBEB] text-[#92400E]'
+                  }`}
+                >
+                  {statusText}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       <div className="mt-5 grid grid-cols-1 gap-6 lg:grid-cols-[1.25fr_1fr]">
         {/* 左侧宽画幅实拍与测宽图 */}
@@ -226,10 +292,10 @@ export const VisionReviewBox: React.FC<VisionReviewBoxProps> = ({
               视觉把握度：<strong className="text-[#0F172A]">{Math.round((active.confidence || 0) * 100)}%</strong>
             </span>
           </div>
-          {active.confirm_reasons?.length > 0 && (
+          {sanitizedReasons.length > 0 && (
             <div className="rounded-[12px] border border-[#FCD34D] bg-[#FFFBEB] px-4 py-3 text-[14px] text-[#92400E]">
               <strong>需要人工确认的原因：</strong>
-              {active.confirm_reasons.join('；')}
+              {sanitizedReasons.join('；')}
             </div>
           )}
         </div>
@@ -282,15 +348,26 @@ export const VisionReviewBox: React.FC<VisionReviewBoxProps> = ({
                 实测宽度（mm）
               </label>
               <input
+                ref={widthInputRef}
                 id="vr-width-mm"
                 type="number"
                 min="0"
                 step="0.01"
                 disabled={inputsDisabled}
                 value={widthMm}
-                onChange={(e) => setWidthMm(e.target.value)}
+                onChange={(e) => {
+                  setWidthMm(e.target.value);
+                  if (invalidField === 'width') {
+                    setInvalidField(null);
+                    setFormError(null);
+                  }
+                }}
+                aria-invalid={invalidField === 'width' ? true : undefined}
+                aria-describedby={invalidField === 'width' && formError ? 'vr-form-error' : undefined}
                 placeholder="例如 0.42"
-                className="mono min-h-[40px] w-full rounded-[8px] border border-[#CBD5E1] bg-white px-3 text-[14px] text-[#0F172A] disabled:cursor-not-allowed disabled:bg-[#F1F5F9] disabled:text-[#526075]"
+                className={`mono min-h-[40px] w-full rounded-[8px] border bg-white px-3 text-[14px] text-[#0F172A] disabled:cursor-not-allowed disabled:bg-[#F1F5F9] disabled:text-[#526075] ${
+                  invalidField === 'width' ? 'border-[#DC2626]' : 'border-[#CBD5E1]'
+                }`}
               />
             </div>
 
@@ -299,15 +376,26 @@ export const VisionReviewBox: React.FC<VisionReviewBoxProps> = ({
                 比例尺（mm/像素）
               </label>
               <input
+                ref={scaleInputRef}
                 id="vr-scale"
                 type="number"
                 min="0"
                 step="0.01"
                 disabled={inputsDisabled}
                 value={mmPerPixel}
-                onChange={(e) => setMmPerPixel(e.target.value)}
+                onChange={(e) => {
+                  setMmPerPixel(e.target.value);
+                  if (invalidField === 'scale') {
+                    setInvalidField(null);
+                    setFormError(null);
+                  }
+                }}
+                aria-invalid={invalidField === 'scale' ? true : undefined}
+                aria-describedby={invalidField === 'scale' && formError ? 'vr-form-error' : undefined}
                 placeholder="例如 0.25"
-                className="mono min-h-[40px] w-full rounded-[8px] border border-[#CBD5E1] bg-white px-3 text-[14px] text-[#0F172A] disabled:cursor-not-allowed disabled:bg-[#F1F5F9] disabled:text-[#526075]"
+                className={`mono min-h-[40px] w-full rounded-[8px] border bg-white px-3 text-[14px] text-[#0F172A] disabled:cursor-not-allowed disabled:bg-[#F1F5F9] disabled:text-[#526075] ${
+                  invalidField === 'scale' ? 'border-[#DC2626]' : 'border-[#CBD5E1]'
+                }`}
               />
             </div>
 
@@ -316,15 +404,26 @@ export const VisionReviewBox: React.FC<VisionReviewBoxProps> = ({
                 病害面积（㎡）
               </label>
               <input
+                ref={areaInputRef}
                 id="vr-area"
                 type="number"
                 min="0"
                 step="0.01"
                 disabled={inputsDisabled}
                 value={areaM2}
-                onChange={(e) => setAreaM2(e.target.value)}
+                onChange={(e) => {
+                  setAreaM2(e.target.value);
+                  if (invalidField === 'area') {
+                    setInvalidField(null);
+                    setFormError(null);
+                  }
+                }}
+                aria-invalid={invalidField === 'area' ? true : undefined}
+                aria-describedby={invalidField === 'area' && formError ? 'vr-form-error' : undefined}
                 placeholder="选填"
-                className="mono min-h-[40px] w-full rounded-[8px] border border-[#CBD5E1] bg-white px-3 text-[14px] text-[#0F172A] disabled:cursor-not-allowed disabled:bg-[#F1F5F9] disabled:text-[#526075]"
+                className={`mono min-h-[40px] w-full rounded-[8px] border bg-white px-3 text-[14px] text-[#0F172A] disabled:cursor-not-allowed disabled:bg-[#F1F5F9] disabled:text-[#526075] ${
+                  invalidField === 'area' ? 'border-[#DC2626]' : 'border-[#CBD5E1]'
+                }`}
               />
             </div>
           </div>
@@ -365,7 +464,7 @@ export const VisionReviewBox: React.FC<VisionReviewBoxProps> = ({
           </div>
 
           {formError && (
-            <p role="alert" className="text-[13.5px] font-semibold text-[#B91C1C]">
+            <p id="vr-form-error" role="alert" className="text-[13.5px] font-semibold text-[#B91C1C]">
               {formError}
             </p>
           )}

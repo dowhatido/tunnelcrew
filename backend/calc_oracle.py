@@ -67,6 +67,12 @@ def _grade_single_defect(rec: dict[str, Any], rules: dict[str, Any], joint_type:
             return g, "T/CECS788-B.0.3", f"剥落（{', '.join(details)}，就高）→ {g} 级"
         if explicit_grade is not None:
             return int(explicit_grade), "T/CECS788-B.0.3", f"剥落 {explicit_grade} 级"
+        has_explicit_zero = any(
+            rec.get(k) is not None and float(rec[k]) == 0.0
+            for k in ("diameter_mm", "depth_mm", "area_m2")
+        )
+        if has_explicit_zero:
+            return 1, "T/CECS788-B.0.3", "已检无剥落（0.0）→ 1 级"
         return 2, "T/CECS788-B.0.3", "剥落 2 级"
 
     if dtype in ("ring_opening", "环缝张开"):
@@ -92,6 +98,9 @@ def _grade_single_defect(rec: dict[str, Any], rules: dict[str, Any], joint_type:
 
     if dtype in ("leaching", "泛碱", "泛碱析钙"):
         return int(explicit_grade or 2), "T/CECS788-B.0.2", "渗水伴生泛碱 → 2 级"
+
+    if dtype in ("normal", "正常", "正常无病害", "无病害"):
+        return 1, "T/CECS788-5.0.4", "已检无病害 → 1 级"
 
     # 未知病害不静默忽略，按 1 级占位并写入 unknown_defects 告警
     return int(explicit_grade or 1), "T/CECS788-UNKNOWN", f"未知病害类型({dtype})"

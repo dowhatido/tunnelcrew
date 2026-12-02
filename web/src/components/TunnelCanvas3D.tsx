@@ -27,11 +27,11 @@ const BLOCK_ANGLES: Record<string, number> = {
   B3: -0.82,
 };
 
-// Medical CT contrast palette: healthy rings recede cool & dark; severe rings & redlines pop cleanly
+// Dark optical darkroom palette
 const GRADE_SOLID_HEX: Record<number, number> = {
-  0: 0x243144,
-  1: 0x1a2b2c,
-  2: 0x192b37,
+  0: 0x2a3b52,
+  1: 0x244248,
+  2: 0x24465f,
   3: 0x453620,
   4: 0x5c2e1f,
   5: 0x671d26,
@@ -39,8 +39,8 @@ const GRADE_SOLID_HEX: Record<number, number> = {
 
 const GRADE_PT_HEX: Record<number, number> = {
   0: 0x7da7d6,
-  1: 0x3b6e64,
-  2: 0x36667d,
+  1: 0x4da090,
+  2: 0x4d92b8,
   3: 0xd69736,
   4: 0xf26b36,
   5: 0xff3b47,
@@ -48,12 +48,47 @@ const GRADE_PT_HEX: Record<number, number> = {
 
 const GRADE_PT_GAIN: Record<number, number> = {
   0: 0.96,
-  1: 0.56,
-  2: 0.56,
-  3: 0.84,
+  1: 0.80,
+  2: 0.84,
+  3: 0.88,
   4: 1.12,
   5: 1.24,
 };
+
+// Cool-white precision CAD / Leica Geosystems light-surface palette (1:1 concept-a-light.html)
+const LIGHT_SOLID_HEX: Record<number, number> = {
+  0: 0x94a3b8,
+  1: 0x059669,
+  2: 0x0284c7,
+  3: 0x1d4ed8,
+  4: 0xea580c,
+  5: 0xb91c1c,
+};
+
+const LIGHT_WIRE_HEX: Record<number, number> = {
+  0: 0x64748b,
+  1: 0x047857,
+  2: 0x0369a1,
+  3: 0x1e3a8a,
+  4: 0xc2410c,
+  5: 0x991b1b,
+};
+
+const LIGHT_PT_HEX: Record<number, number> = {
+  0: 0x64748b,
+  1: 0x047857,
+  2: 0x0369a1,
+  3: 0x1d4ed8,
+  4: 0xc2410c,
+  5: 0xdc2626,
+};
+
+const LIGHT_UNSCANNED_WIRE_HEX = 0x3b82f6;
+const LIGHT_UNSCANNED_WIRE_G5_HEX = 0x475569;
+const DARK_UNSCANNED_WIRE_HEX = 0x3b82f6;
+
+export type TunnelSurfaceTheme = 'light' | 'dark';
+export type HeroCameraPreset = 'overview' | 'ring112' | 'ring152';
 
 interface CvTargetItem {
   id: string;
@@ -86,6 +121,12 @@ export interface TunnelCanvas3DProps {
   resetCameraNonce: number;
   focusRingNonce: number;
   visible: boolean;
+  surfaceTheme?: TunnelSurfaceTheme;
+  landingMode?: boolean;
+  isFlightMorphing?: boolean;
+  cameraPreset?: HeroCameraPreset;
+  scanPaused?: boolean;
+  onScanTelemetry?: (info: { ringId: number; meter: number }) => void;
   onSelectRing: (ringId: number, blockId?: string) => void;
   onSelectCvBox: (ringId: number, photoId?: string, severity?: string) => void;
   onWebGLUnavailable: () => void;
@@ -304,6 +345,7 @@ interface InstanceMeta {
   ringId: number;
   blockId: string;
   z: number;
+  segStart: number;
   isCutawaySector: boolean;
 }
 
@@ -328,11 +370,36 @@ interface EngineContext {
   segmentMesh: THREE.InstancedMesh | null;
   solidMat: THREE.MeshStandardMaterial | null;
   seamMat: THREE.LineBasicMaterial | null;
+  seamMesh: THREE.LineSegments | null;
+  masonryWireGeo: THREE.BufferGeometry | null;
+  masonryWireMat: THREE.LineBasicMaterial | null;
+  masonryWireMesh: THREE.LineSegments | null;
+  masonryVertRingIds: Int32Array;
+  masonryVertZ: Float32Array;
+  gridMat: THREE.LineBasicMaterial | null;
+  gridGeo: THREE.BufferGeometry | null;
+  gridMesh: THREE.LineSegments | null;
+  bedMat: THREE.MeshStandardMaterial | null;
+  bedMesh: THREE.Mesh | null;
+  walkMat: THREE.MeshStandardMaterial | null;
+  walkMesh: THREE.Mesh | null;
+  sleeperMat: THREE.MeshStandardMaterial | null;
+  sleeperMesh: THREE.InstancedMesh | null;
+  catBarMesh: THREE.Mesh | null;
+  railMat: THREE.MeshStandardMaterial | null;
+  railLineMat: THREE.LineBasicMaterial | null;
+  shadowPlane: THREE.Mesh | null;
+  hemiLight: THREE.HemisphereLight;
+  keyLight: THREE.DirectionalLight;
+  rimLight: THREE.DirectionalLight;
+  underFill: THREE.DirectionalLight;
+  boreLight1: THREE.PointLight;
+  boreLight2: THREE.PointLight;
   ptGeo: THREE.BufferGeometry | null;
   ptMat: THREE.ShaderMaterial | null;
   ptBaseColors: Float32Array;
   ptRingIds: Float32Array;
-  scanRing: THREE.Mesh | null;
+  scanRing: THREE.Group | null;
   selectionGroup: THREE.Group | null;
   sectionBracket: THREE.Line | null;
   instanceMeta: InstanceMeta[];
@@ -340,17 +407,25 @@ interface EngineContext {
   ringList: number[];
   cvTargets: CvTargetItem[];
   cvDomMap: Map<string, HTMLButtonElement>;
+  cvTagWidthMap: Map<string, number>;
   gradeMap: Map<number, number>;
   redlineSet: Set<number>;
   anomalySet: Set<number>;
   filterGrade: GradeFilter;
   viewMode: ViewMode;
+  surfaceTheme: TunnelSurfaceTheme;
+  landingMode: boolean;
+  heroShowcaseBlend: number;
+  heroBlendTarget: number;
+  cameraPreset: HeroCameraPreset;
+  scanPaused: boolean;
   showCvBoxes: boolean;
   isEntryView: boolean;
   inspectorCollapsed: boolean;
   selectedRingId: number | null;
   scanEnabled: boolean;
   scanZ: number;
+  lastWavefrontRing: number;
   zMin: number;
   zMax: number;
   orbitAnim: {
@@ -363,12 +438,15 @@ interface EngineContext {
   } | null;
   moveCamera: (endPos: THREE.Vector3, endTarget: THREE.Vector3, durationMs: number) => void;
   rebuildGeometry: (rings: number[], targets: CvTargetItem[]) => void;
+  syncTheme: () => void;
   syncColors: () => void;
   syncMode: () => void;
   syncCvDom: (targets: CvTargetItem[]) => void;
   syncSectionBracket: (sections: CountermeasureSection[]) => void;
   focusRing: (ringId: number, instant?: boolean, keepAngle?: boolean) => void;
+  applyHeroPreset: (preset: HeroCameraPreset, instant?: boolean) => void;
   setCameraPreset: (isEntry: boolean, instant?: boolean) => void;
+  applyHeroViewOffset: (w?: number, h?: number) => void;
   resizeNow: () => void;
 }
 
@@ -389,6 +467,12 @@ export const TunnelCanvas3D: React.FC<TunnelCanvas3DProps> = ({
   resetCameraNonce,
   focusRingNonce,
   visible,
+  surfaceTheme = 'light',
+  landingMode = false,
+  isFlightMorphing = false,
+  cameraPreset = 'overview',
+  scanPaused = false,
+  onScanTelemetry,
   onSelectRing,
   onSelectCvBox,
   onWebGLUnavailable,
@@ -397,6 +481,7 @@ export const TunnelCanvas3D: React.FC<TunnelCanvas3DProps> = ({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const hudRef = useRef<HTMLDivElement | null>(null);
+  const scanPillRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<EngineContext | null>(null);
   const prevWindowStartRef = useRef<number>(0);
 
@@ -404,13 +489,17 @@ export const TunnelCanvas3D: React.FC<TunnelCanvas3DProps> = ({
   const onSelectCvBoxRef = useRef(onSelectCvBox);
   const onWebGLUnavailableRef = useRef(onWebGLUnavailable);
   const onWindowRangeChangeRef = useRef(onWindowRangeChange);
+  const onScanTelemetryRef = useRef(onScanTelemetry);
   const visibleRef = useRef(visible);
+  const isFlightMorphingRef = useRef(isFlightMorphing);
   const stageSizeRef = useRef({ w: 0, h: 0 });
   onSelectRingRef.current = onSelectRing;
   onSelectCvBoxRef.current = onSelectCvBox;
   onWebGLUnavailableRef.current = onWebGLUnavailable;
   onWindowRangeChangeRef.current = onWindowRangeChange;
+  onScanTelemetryRef.current = onScanTelemetry;
   visibleRef.current = visible;
+  isFlightMorphingRef.current = isFlightMorphing;
 
   const { windowRings, startIdx } = useMemo(
     () => computeWindowRings(allRings, selectedRingId, prevWindowStartRef.current),
@@ -437,7 +526,7 @@ export const TunnelCanvas3D: React.FC<TunnelCanvas3DProps> = ({
         canvas,
         antialias: true,
         powerPreference: 'high-performance',
-        alpha: false,
+        alpha: true,
       });
     } catch {
       onWebGLUnavailableRef.current();
@@ -448,17 +537,18 @@ export const TunnelCanvas3D: React.FC<TunnelCanvas3DProps> = ({
     const h0 = Math.max(container.clientHeight || 360, 280);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.setSize(w0, h0, false);
-    renderer.setClearColor(0x131b29, 1);
+    const initLight = surfaceTheme === 'light';
+    renderer.setClearColor(initLight ? 0xf7f9fc : 0x131b29, initLight ? 0 : 1);
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.18;
+    renderer.toneMappingExposure = initLight ? 1.08 : 1.18;
 
     const scene = new THREE.Scene();
-    scene.fog = new THREE.FogExp2(0x131b29, 0.0105);
+    scene.fog = new THREE.FogExp2(initLight ? 0xf7f9fc : 0x131b29, initLight ? 0.0038 : 0.0105);
 
-    const camera = new THREE.PerspectiveCamera(36, w0 / h0, 0.2, 340);
-    camera.position.set(21.5, 6.4, 44.5);
+    const camera = new THREE.PerspectiveCamera(40, w0 / h0, 0.2, 340);
+    camera.position.set(-16.8, 12.2, 48.8);
 
-    const target = new THREE.Vector3(-4.2, -0.45, 7.5);
+    const target = new THREE.Vector3(-4.2, -0.5, 9.5);
     const controls: CameraRig = {
       target,
       minDistance: 2.4,
@@ -475,7 +565,8 @@ export const TunnelCanvas3D: React.FC<TunnelCanvas3DProps> = ({
     };
     controls.update();
 
-    scene.add(new THREE.HemisphereLight(0xb8d0ee, 0x141923, 0.72));
+    const hemiLight = new THREE.HemisphereLight(0xb8d0ee, 0x141923, 0.72);
+    scene.add(hemiLight);
     const keyLight = new THREE.DirectionalLight(0xeef5ff, 1.44);
     keyLight.position.set(22, 26, 28);
     scene.add(keyLight);
@@ -512,6 +603,31 @@ export const TunnelCanvas3D: React.FC<TunnelCanvas3DProps> = ({
       segmentMesh: null,
       solidMat: null,
       seamMat: null,
+      seamMesh: null,
+      masonryWireGeo: null,
+      masonryWireMat: null,
+      masonryWireMesh: null,
+      masonryVertRingIds: new Int32Array(0),
+      masonryVertZ: new Float32Array(0),
+      gridMat: null,
+      gridGeo: null,
+      gridMesh: null,
+      bedMat: null,
+      bedMesh: null,
+      walkMat: null,
+      walkMesh: null,
+      sleeperMat: null,
+      sleeperMesh: null,
+      catBarMesh: null,
+      railMat: null,
+      railLineMat: null,
+      shadowPlane: null,
+      hemiLight,
+      keyLight,
+      rimLight,
+      underFill,
+      boreLight1,
+      boreLight2,
       ptGeo: null,
       ptMat: null,
       ptBaseColors: new Float32Array(0),
@@ -524,17 +640,25 @@ export const TunnelCanvas3D: React.FC<TunnelCanvas3DProps> = ({
       ringList: [],
       cvTargets: [],
       cvDomMap: new Map(),
+      cvTagWidthMap: new Map(),
       gradeMap: new Map(),
       redlineSet: new Set(),
       anomalySet: new Set(),
       filterGrade: 'all',
       viewMode: 'hybrid',
+      surfaceTheme,
+      landingMode,
+      heroShowcaseBlend: landingMode ? 1 : 0,
+      heroBlendTarget: landingMode ? 1 : 0,
+      cameraPreset,
+      scanPaused,
       showCvBoxes: true,
-      isEntryView: true,
+      isEntryView: landingMode || isEntryView,
       inspectorCollapsed: false,
       selectedRingId: 112,
-      scanEnabled: !reducedMotion,
-      scanZ: 36,
+      scanEnabled: !reducedMotion && !scanPaused,
+      scanZ: -6,
+      lastWavefrontRing: 146,
       zMin: -50,
       zMax: 50,
       orbitAnim: null,
@@ -556,20 +680,62 @@ export const TunnelCanvas3D: React.FC<TunnelCanvas3DProps> = ({
           endTarget: endTarget.clone(),
         };
       },
+      applyHeroPreset(preset, instant = false) {
+        ctx.cameraPreset = preset;
+        const dur = instant ? 0 : 620;
+        // 1:1 对齐 concept-a-light.html 负 X 侧高空斜角构图：隧道自中上方斜贯右下方铺满视口
+        if (preset === 'ring112') {
+          const z = ctx.ringZMap.get(112) ?? 30;
+          if (ctx.selectionGroup) {
+            ctx.selectionGroup.position.z = z;
+            ctx.selectionGroup.visible = true;
+          }
+          ctx.moveCamera(
+            new THREE.Vector3(-10.4, 6.6, z + 19.2),
+            new THREE.Vector3(-1.4, -0.2, z - 0.6),
+            dur
+          );
+        } else if (preset === 'ring152') {
+          const z = ctx.ringZMap.get(152) ?? -14;
+          if (ctx.selectionGroup) {
+            ctx.selectionGroup.position.z = z;
+            ctx.selectionGroup.visible = true;
+          }
+          ctx.moveCamera(
+            new THREE.Vector3(-10.6, 6.8, z + 19.6),
+            new THREE.Vector3(-1.4, -0.2, z - 0.6),
+            dur
+          );
+        } else {
+          if (ctx.selectionGroup) {
+            ctx.selectionGroup.visible = false;
+          }
+          ctx.moveCamera(
+            new THREE.Vector3(-16.8, 12.2, 48.8),
+            new THREE.Vector3(-4.2, -0.5, 9.5),
+            dur
+          );
+        }
+      },
       setCameraPreset(isEntry, instant = false) {
+        if (ctx.landingMode) {
+          ctx.applyHeroPreset(ctx.cameraPreset, instant);
+          return;
+        }
         const spanZ = Math.min(48, Math.max(18, (ctx.zMax - ctx.zMin) * 0.45));
         const anchorZ = Math.min(ctx.zMax - 8, 7.5);
+        // 与 Landing Hero 保持同侧负 X 方位，飞行过程 0° 翻转、镜头自然推进拉近
         if (isEntry) {
           ctx.moveCamera(
-            new THREE.Vector3(21.5, 6.4, anchorZ + spanZ * 0.84),
-            new THREE.Vector3(-4.2, -0.45, anchorZ),
-            instant ? 0 : 620
+            new THREE.Vector3(-17.8, 8.4, anchorZ + spanZ * 0.84),
+            new THREE.Vector3(-3.2, -0.4, anchorZ),
+            instant ? 0 : 720
           );
         } else {
           ctx.moveCamera(
-            new THREE.Vector3(18.8, 5.9, anchorZ + spanZ * 0.72),
-            new THREE.Vector3(0.2, -0.35, anchorZ - 1.5),
-            instant ? 0 : 520
+            new THREE.Vector3(-16.2, 7.6, anchorZ + spanZ * 0.74),
+            new THREE.Vector3(0.0, -0.35, anchorZ - 1.2),
+            instant ? 0 : 720
           );
         }
       },
@@ -580,7 +746,7 @@ export const TunnelCanvas3D: React.FC<TunnelCanvas3DProps> = ({
           ctx.selectionGroup.position.z = z;
           ctx.selectionGroup.visible = true;
         }
-        const nextTarget = new THREE.Vector3(0.1, 0.0, z);
+        const nextTarget = new THREE.Vector3(0.0, 0.0, z);
         if (keepAngle) {
           const offset = camera.position.clone().sub(controls.target);
           const dist = THREE.MathUtils.clamp(offset.length(), 6.0, 28.0);
@@ -589,79 +755,328 @@ export const TunnelCanvas3D: React.FC<TunnelCanvas3DProps> = ({
           return;
         }
         ctx.moveCamera(
-          new THREE.Vector3(12.8, 4.0, z + 11.0),
-          new THREE.Vector3(0.2, 0.1, z - 0.8),
-          instant ? 0 : 440
+          new THREE.Vector3(-11.6, 4.8, z + 11.8),
+          new THREE.Vector3(0.0, 0.0, z - 0.6),
+          instant ? 0 : 480
         );
+      },
+      syncTheme() {
+        const isLight = ctx.surfaceTheme === 'light';
+        renderer.setClearColor(isLight ? 0xf7f9fc : 0x131b29, isLight ? 0 : 1);
+        renderer.toneMappingExposure = isLight ? 1.08 : 1.18;
+        scene.fog = new THREE.FogExp2(isLight ? 0xf7f9fc : 0x131b29, isLight ? 0.0036 : 0.0105);
+
+        if (isLight) {
+          ctx.hemiLight.color.setHex(0xffffff);
+          ctx.hemiLight.groundColor.setHex(0xdbeafe);
+          ctx.hemiLight.intensity = 1.28;
+          ctx.keyLight.color.setHex(0xffffff);
+          ctx.keyLight.intensity = 1.62;
+          ctx.rimLight.color.setHex(0x60a5fa);
+          ctx.rimLight.intensity = 0.72;
+          ctx.underFill.color.setHex(0xe2e8f0);
+          ctx.underFill.intensity = 0.82;
+          ctx.boreLight1.intensity = 0.8;
+          ctx.boreLight2.intensity = 0.6;
+        } else {
+          ctx.hemiLight.color.setHex(0xb8d0ee);
+          ctx.hemiLight.groundColor.setHex(0x141923);
+          ctx.hemiLight.intensity = 0.72;
+          ctx.keyLight.color.setHex(0xeef5ff);
+          ctx.keyLight.intensity = 1.44;
+          ctx.rimLight.color.setHex(0x5b9cff);
+          ctx.rimLight.intensity = 0.94;
+          ctx.underFill.color.setHex(0x3a4d66);
+          ctx.underFill.intensity = 0.48;
+          ctx.boreLight1.intensity = 1.8;
+          ctx.boreLight2.intensity = 1.4;
+        }
+
+        if (ctx.gridMat) {
+          ctx.gridMat.opacity = isLight ? 0.48 : 0.62;
+          ctx.gridMat.needsUpdate = true;
+        }
+        if (ctx.gridGeo) {
+          const colorAttr = ctx.gridGeo.getAttribute('color') as THREE.BufferAttribute | undefined;
+          const posAttr = ctx.gridGeo.getAttribute('position') as THREE.BufferAttribute | undefined;
+          if (colorAttr && posAttr) {
+            const arr = colorAttr.array as Float32Array;
+            const cMaj = new THREE.Color(isLight ? 0xbfd0e4 : 0x202d40);
+            const cMin = new THREE.Color(isLight ? 0xe2e8f0 : 0x111722);
+            for (let i = 0; i < posAttr.count; i += 2) {
+              const x0 = posAttr.getX(i);
+              const z0 = posAttr.getZ(i);
+              const x1 = posAttr.getX(i + 1);
+              const isXLine = Math.abs(x0 - x1) < 0.01;
+              const isMajor = isXLine
+                ? Math.round(x0) % 8 === 0
+                : Math.abs(Math.round(z0 / (RING_WIDTH * 2))) % 5 === 0;
+              const col = isMajor ? cMaj : cMin;
+              arr[i * 3] = col.r;
+              arr[i * 3 + 1] = col.g;
+              arr[i * 3 + 2] = col.b;
+              arr[(i + 1) * 3] = col.r;
+              arr[(i + 1) * 3 + 1] = col.g;
+              arr[(i + 1) * 3 + 2] = col.b;
+            }
+            colorAttr.needsUpdate = true;
+          }
+        }
+        const blend = THREE.MathUtils.clamp(ctx.heroShowcaseBlend, 0, 1);
+        const easedBlend = blend * blend * (3 - 2 * blend);
+        if (ctx.gridMesh && ctx.gridMat) {
+          ctx.gridMesh.visible = !isLight || easedBlend < 0.995;
+          ctx.gridMat.opacity = isLight ? 0.36 * (1 - easedBlend) : 0.62;
+          ctx.gridMat.needsUpdate = true;
+        }
+        // 冷白模式（落地页与工作台）统一保持极致简洁 CAD 几何，消除转场瞬间杂物闪现
+        if (ctx.walkMesh) {
+          ctx.walkMesh.visible = !isLight;
+        }
+        if (ctx.sleeperMesh) {
+          ctx.sleeperMesh.visible = !isLight;
+        }
+        if (ctx.catBarMesh) {
+          ctx.catBarMesh.visible = !isLight;
+        }
+        if (ctx.seamMesh) {
+          ctx.seamMesh.visible = !isLight;
+        }
+        if (ctx.masonryWireMesh && ctx.masonryWireMat) {
+          ctx.masonryWireMesh.visible = isLight;
+          ctx.masonryWireMat.opacity = 0.54 + 0.14 * easedBlend;
+        }
+        if (ctx.bedMat) {
+          ctx.bedMat.color.setHex(isLight ? 0x94a3b8 : 0x161c26);
+          ctx.bedMat.transparent = isLight;
+          ctx.bedMat.opacity = isLight ? 0.28 + 0.36 * (1 - easedBlend) : 1.0;
+          ctx.bedMat.depthWrite = !isLight;
+          ctx.bedMat.needsUpdate = true;
+        }
+        if (ctx.walkMat) ctx.walkMat.color.setHex(isLight ? 0xcbd5e1 : 0x1e2633);
+        if (ctx.sleeperMat) ctx.sleeperMat.color.setHex(isLight ? 0x94a3b8 : 0x222b38);
+        if (ctx.railMat) ctx.railMat.color.setHex(isLight ? 0x334155 : 0x9aa9bd);
+        if (ctx.railLineMat) {
+          ctx.railLineMat.color.setHex(isLight ? 0x1e293b : 0xcbd8eb);
+          ctx.railLineMat.opacity = isLight ? 0.65 : 0.40;
+        }
+        if (ctx.seamMat) {
+          ctx.seamMat.color.setHex(isLight ? 0x3b82f6 : 0x455f80);
+          ctx.seamMat.opacity = isLight ? 0.22 : 0.22;
+        }
+        if (ctx.shadowPlane) {
+          ctx.shadowPlane.visible = isLight;
+        }
+        if (ctx.ptMat) {
+          ctx.ptMat.blending = isLight ? THREE.NormalBlending : THREE.AdditiveBlending;
+          ctx.ptMat.uniforms.uLightTheme.value = isLight ? 1.0 : 0.0;
+          ctx.ptMat.uniforms.uLandingMode.value = easedBlend;
+          ctx.ptMat.needsUpdate = true;
+        }
+        ctx.applyHeroViewOffset();
+        ctx.syncMode();
+        ctx.syncColors();
       },
       syncMode() {
         if (!ctx.solidMat || !ctx.seamMat || !ctx.ptMat) return;
+        const isLight = ctx.surfaceTheme === 'light';
         if (ctx.viewMode === 'particle') {
-          ctx.solidMat.opacity = 0.06;
+          ctx.solidMat.opacity = isLight ? 0.08 : 0.06;
           ctx.solidMat.depthWrite = false;
-          ctx.seamMat.opacity = 0.24;
-          ctx.ptMat.uniforms.uOpacity.value = 1.0;
+          ctx.seamMat.opacity = isLight ? 0.24 : 0.24;
+          ctx.ptMat.uniforms.uOpacity.value = isLight ? 0.92 : 1.0;
           ctx.ptMat.uniforms.uSizeScale.value = 1.24;
         } else if (ctx.viewMode === 'solid') {
-          ctx.solidMat.opacity = 0.94;
+          ctx.solidMat.opacity = isLight ? 0.82 : 0.94;
           ctx.solidMat.depthWrite = true;
-          ctx.seamMat.opacity = 0.34;
-          ctx.ptMat.uniforms.uOpacity.value = 0.20;
+          ctx.seamMat.opacity = isLight ? 0.34 : 0.34;
+          ctx.ptMat.uniforms.uOpacity.value = 0.24;
           ctx.ptMat.uniforms.uSizeScale.value = 0.72;
         } else {
-          ctx.solidMat.opacity = ctx.isEntryView ? 0.44 : 0.32;
+          // 1:1 concept-a-light.html：冷白模式采用轻盈半透明 CAD 填色（opacity 0.30, depthWrite: false）
+          // 叠加清晰错缝砌块线框与精细激光点云，彻底消除不透明灰管塑料感
+          ctx.solidMat.opacity = isLight
+            ? ctx.landingMode
+              ? 0.30
+              : 0.34
+            : ctx.isEntryView
+              ? 0.44
+              : 0.32;
           ctx.solidMat.depthWrite = false;
-          ctx.seamMat.opacity = ctx.isEntryView ? 0.34 : 0.22;
-          ctx.ptMat.uniforms.uOpacity.value = 0.96;
-          ctx.ptMat.uniforms.uSizeScale.value = ctx.isEntryView ? 1.22 : 1.14;
+          ctx.solidMat.side = THREE.DoubleSide;
+          ctx.seamMat.opacity = isLight ? 0.22 : ctx.isEntryView ? 0.34 : 0.22;
+          ctx.ptMat.uniforms.uOpacity.value = isLight ? 0.88 : 0.96;
+          ctx.ptMat.uniforms.uSizeScale.value = isLight ? 1.06 : ctx.isEntryView ? 1.20 : 1.12;
         }
       },
       syncColors() {
         if (!ctx.segmentMesh || !ctx.ptGeo) return;
+        const isLight = ctx.surfaceTheme === 'light';
+        const solidMap = isLight ? LIGHT_SOLID_HEX : GRADE_SOLID_HEX;
+        const wireMap = LIGHT_WIRE_HEX;
+        const ptMap = isLight ? LIGHT_PT_HEX : GRADE_PT_HEX;
         const c = new THREE.Color();
+        const heroC = new THREE.Color();
+        const wbC = new THREE.Color();
+        const dummy = new THREE.Object3D();
         const ptAttr = ctx.ptGeo.getAttribute('aColor') as THREE.BufferAttribute;
         const ptArr = ptAttr.array as Float32Array;
         const ptC = new THREE.Color();
+        const heroPtC = new THREE.Color();
+
+        const hasRealData = ctx.gradeMap.size > 0;
+        const rawBlend = THREE.MathUtils.clamp(ctx.heroShowcaseBlend, 0, 1);
+        const easedBlend = rawBlend * rawBlend * (3 - 2 * rawBlend);
+        const useHeroLayer = easedBlend > 0.002;
+
+        // 同步更新激光波前环、底格与道床的连续混合不透明度（消除 1 帧突变）
+        if (ctx.scanRing) {
+          const ringMult = isLight ? easedBlend : ctx.scanEnabled ? 0.45 + 0.55 * easedBlend : easedBlend;
+          ctx.scanRing.visible = ringMult > 0.01;
+          for (const child of ctx.scanRing.children) {
+            const mat = (child as THREE.Mesh).material as THREE.MeshBasicMaterial | undefined;
+            if (mat) {
+              const baseOp = typeof mat.userData?.baseOpacity === 'number' ? mat.userData.baseOpacity : 0.85;
+              mat.opacity = baseOp * ringMult;
+            }
+          }
+        }
+        if (ctx.gridMesh && ctx.gridMat && isLight) {
+          ctx.gridMesh.visible = easedBlend < 0.995;
+          ctx.gridMat.opacity = 0.36 * (1 - easedBlend);
+        }
+        if (ctx.bedMat && isLight) {
+          ctx.bedMat.opacity = 0.28 + 0.36 * (1 - easedBlend);
+        }
+        if (ctx.masonryWireMat && isLight) {
+          ctx.masonryWireMat.opacity = 0.54 + 0.14 * easedBlend;
+        }
+        if (ctx.ptMat) {
+          ctx.ptMat.uniforms.uLandingMode.value = easedBlend;
+        }
 
         for (const meta of ctx.instanceMeta) {
-          const g = ctx.gradeMap.get(meta.ringId) ?? 0;
-          const isRl = ctx.redlineSet.has(meta.ringId);
-          const ok = matchesFilter(g, isRl, ctx.filterGrade);
+          const heroG = meta.ringId >= 110 && meta.ringId <= 160 ? 5 : 3;
+          const heroRl = meta.ringId === 152;
+          const wbG = hasRealData ? (ctx.gradeMap.get(meta.ringId) ?? 0) : 0;
+          const wbRl = hasRealData ? ctx.redlineSet.has(meta.ringId) : false;
+          const wbOk = hasRealData ? matchesFilter(wbG, wbRl, ctx.filterGrade) : true;
+
+          // 扫描波前未扫到的环在 Hero 展示态隐藏实体填充（保留纯粹 CAD 错缝线框）；退场溶散期间随波前扫过自然显现
+          const unscanned = useHeroLayer && meta.z < ctx.scanZ;
+          const hideSolid = meta.isCutawaySector || (unscanned && easedBlend > 0.35);
+          dummy.position.set(0, 0, meta.z);
+          dummy.rotation.set(0, 0, meta.segStart);
+          dummy.scale.setScalar(hideSolid ? 0.0001 : 1);
+          dummy.updateMatrix();
+          ctx.segmentMesh.setMatrixAt(meta.idx, dummy.matrix);
+
           if (ctx.anomalySet.has(meta.ringId)) {
-            c.setHex(0x8a4a24);
-          } else if (!ok) {
-            c.setHex(0x11151d);
-          } else if (isRl) {
-            c.setHex(0x6d1b28);
+            wbC.setHex(isLight ? 0xd97706 : 0x8a4a24);
+          } else if (!wbOk) {
+            wbC.setHex(isLight ? 0xe2e8f0 : 0x11151d);
+          } else if (wbRl) {
+            wbC.setHex(isLight ? 0xb91c1c : 0x6d1b28);
           } else {
-            c.setHex(GRADE_SOLID_HEX[g] ?? GRADE_SOLID_HEX[0]);
+            wbC.setHex(solidMap[wbG] ?? solidMap[0]);
+          }
+
+          if (useHeroLayer) {
+            heroC.setHex(heroRl ? (isLight ? 0xb91c1c : 0x6d1b28) : (solidMap[heroG] ?? solidMap[3]));
+            c.copy(wbC).lerp(heroC, easedBlend);
+          } else {
+            c.copy(wbC);
           }
           ctx.segmentMesh.setColorAt(meta.idx, c);
         }
+        ctx.segmentMesh.instanceMatrix.needsUpdate = true;
         if (ctx.segmentMesh.instanceColor) ctx.segmentMesh.instanceColor.needsUpdate = true;
+
+        // 同步更新 CAD 错缝管片线框每顶点颜色（560ms 连续溶散：Hero 猩红/钴蓝 <-> Workbench 诊断色/中性石板）
+        if (ctx.masonryWireGeo && ctx.masonryVertRingIds.length > 0) {
+          const wAttr = ctx.masonryWireGeo.getAttribute('color') as THREE.BufferAttribute;
+          const wArr = wAttr.array as Float32Array;
+          for (let i = 0; i < ctx.masonryVertRingIds.length; i++) {
+            const rid = ctx.masonryVertRingIds[i];
+            const z = ctx.masonryVertZ[i];
+            const heroG = rid >= 110 && rid <= 160 ? 5 : 3;
+            const heroRl = rid === 152;
+            const wbG = hasRealData ? (ctx.gradeMap.get(rid) ?? 0) : 0;
+            const wbRl = hasRealData ? ctx.redlineSet.has(rid) : false;
+            const wbOk = hasRealData ? matchesFilter(wbG, wbRl, ctx.filterGrade) : true;
+
+            if (!wbOk) {
+              wbC.setHex(0xcbd5e1);
+            } else if (wbRl) {
+              wbC.setHex(0x991b1b);
+            } else {
+              wbC.setHex(wireMap[wbG] ?? wireMap[0]);
+            }
+
+            if (useHeroLayer) {
+              const unscanned = z < ctx.scanZ;
+              if (unscanned) {
+                heroC.setHex(
+                  isLight
+                    ? heroG === 5
+                      ? LIGHT_UNSCANNED_WIRE_G5_HEX
+                      : LIGHT_UNSCANNED_WIRE_HEX
+                    : DARK_UNSCANNED_WIRE_HEX
+                );
+              } else if (heroRl) {
+                heroC.setHex(0x991b1b);
+              } else {
+                heroC.setHex(wireMap[heroG] ?? wireMap[3]);
+              }
+              c.copy(wbC).lerp(heroC, easedBlend);
+            } else {
+              c.copy(wbC);
+            }
+            wArr[i * 3] = c.r;
+            wArr[i * 3 + 1] = c.g;
+            wArr[i * 3 + 2] = c.b;
+          }
+          wAttr.needsUpdate = true;
+        }
 
         for (let i = 0; i < ctx.ptRingIds.length; i++) {
           const rid = ctx.ptRingIds[i];
-          const g = ctx.gradeMap.get(rid) ?? 0;
-          const isRl = ctx.redlineSet.has(rid);
-          const ok = matchesFilter(g, isRl, ctx.filterGrade);
+          const heroG = rid >= 110 && rid <= 160 ? 5 : 3;
+          const heroRl = rid === 152;
+          const wbG = hasRealData ? (ctx.gradeMap.get(rid) ?? 0) : 0;
+          const wbRl = hasRealData ? ctx.redlineSet.has(rid) : false;
+          const wbOk = hasRealData ? matchesFilter(wbG, wbRl, ctx.filterGrade) : true;
+
           if (ctx.anomalySet.has(rid)) {
-            ptArr[i * 3] = 0.98;
-            ptArr[i * 3 + 1] = 0.56;
-            ptArr[i * 3 + 2] = 0.22;
-          } else if (!ok) {
-            ptArr[i * 3] = 0.10;
-            ptArr[i * 3 + 1] = 0.13;
-            ptArr[i * 3 + 2] = 0.18;
+            ptC.setRGB(0.92, 0.45, 0.12);
+          } else if (!wbOk) {
+            ptC.setRGB(isLight ? 0.78 : 0.10, isLight ? 0.83 : 0.13, isLight ? 0.89 : 0.18);
           } else {
-            const hex = isRl ? 0xff3b47 : (GRADE_PT_HEX[g] ?? GRADE_PT_HEX[0]);
-            const gain = isRl ? 1.24 : (GRADE_PT_GAIN[g] ?? 0.62);
+            const hex = wbRl ? (isLight ? 0xb91c1c : 0xff3b47) : (ptMap[wbG] ?? ptMap[0]);
+            const gain = isLight ? 1.0 : wbRl ? 1.24 : (GRADE_PT_GAIN[wbG] ?? 0.62);
             ptC.setHex(hex);
-            const lum = (ctx.ptBaseColors[i] || 0.85) * gain;
-            ptArr[i * 3] = Math.min(1, ptC.r * lum);
-            ptArr[i * 3 + 1] = Math.min(1, ptC.g * lum);
-            ptArr[i * 3 + 2] = Math.min(1, ptC.b * lum);
+            const lum = isLight ? 0.90 + 0.12 * (ctx.ptBaseColors[i] || 0.85) : (ctx.ptBaseColors[i] || 0.85) * gain;
+            ptC.setRGB(Math.min(1, ptC.r * lum), Math.min(1, ptC.g * lum), Math.min(1, ptC.b * lum));
           }
+
+          if (useHeroLayer) {
+            const heroHex = heroRl ? (isLight ? 0xb91c1c : 0xff3b47) : (ptMap[heroG] ?? ptMap[3]);
+            const heroGain = isLight ? 1.0 : heroRl ? 1.24 : (GRADE_PT_GAIN[heroG] ?? 0.88);
+            heroPtC.setHex(heroHex);
+            const heroLum = isLight
+              ? 0.90 + 0.12 * (ctx.ptBaseColors[i] || 0.85)
+              : (ctx.ptBaseColors[i] || 0.85) * heroGain;
+            heroPtC.setRGB(
+              Math.min(1, heroPtC.r * heroLum),
+              Math.min(1, heroPtC.g * heroLum),
+              Math.min(1, heroPtC.b * heroLum)
+            );
+            ptC.lerp(heroPtC, easedBlend);
+          }
+
+          ptArr[i * 3] = ptC.r;
+          ptArr[i * 3 + 1] = ptC.g;
+          ptArr[i * 3 + 2] = ptC.b;
         }
         ptAttr.needsUpdate = true;
       },
@@ -698,6 +1113,7 @@ export const TunnelCanvas3D: React.FC<TunnelCanvas3DProps> = ({
         ctx.cvTargets = targets;
         hud.replaceChildren();
         ctx.cvDomMap.clear();
+        ctx.cvTagWidthMap.clear();
         for (const t of targets) {
           const btn = document.createElement('button');
           btn.type = 'button';
@@ -740,7 +1156,16 @@ export const TunnelCanvas3D: React.FC<TunnelCanvas3DProps> = ({
             ctx.focusRing(t.ringId);
             onSelectCvBoxRef.current(t.ringId, t.photoId, t.severity);
           });
+          // 先以不可见占位测量真实标签与副标签宽度，避免防重叠碰撞盒低估导致压字
+          btn.style.visibility = 'hidden';
+          btn.style.display = 'block';
           hud.appendChild(btn);
+          const tagRectW = tag.getBoundingClientRect().width;
+          const subRectW = subEl.getBoundingClientRect().width;
+          const measuredW = Math.ceil(Math.max(tagRectW, subRectW));
+          ctx.cvTagWidthMap.set(t.id, measuredW > 40 ? measuredW : 250);
+          btn.style.display = 'none';
+          btn.style.visibility = '';
           ctx.cvDomMap.set(t.id, btn);
         }
       },
@@ -766,9 +1191,15 @@ export const TunnelCanvas3D: React.FC<TunnelCanvas3DProps> = ({
         const totalLen = visualRings.length * RING_WIDTH;
         ctx.zMax = totalLen / 2;
         ctx.zMin = -totalLen / 2;
-        ctx.scanZ = ctx.zMax * 0.7;
+        // Landing 模式初始波前停在中后段第 146 环（51.5m / 89.6m），首帧即呈现大片钴蓝+猩红错缝砌块与前方清晰 CAD 线框
+        const r146Z = ctx.ringZMap.get(146);
+        ctx.scanZ = ctx.landingMode && r146Z !== undefined ? r146Z : ctx.zMax * 0.4;
+        ctx.lastWavefrontRing = ctx.landingMode ? 146 : visualRings[0] ?? 100;
+        if (ctx.landingMode) {
+          onScanTelemetryRef.current?.({ ringId: 146, meter: 51.5 });
+        }
 
-        // 1. Engineering coordinate datum floor grid
+        // 1. Engineering coordinate datum floor grid + soft studio shadow plane (light theme)
         const gridSpanX = 28;
         const gridSpanZ = totalLen + 26;
         const lineVerts: number[] = [];
@@ -789,30 +1220,58 @@ export const TunnelCanvas3D: React.FC<TunnelCanvas3DProps> = ({
         const gridGeo = new THREE.BufferGeometry();
         gridGeo.setAttribute('position', new THREE.Float32BufferAttribute(lineVerts, 3));
         gridGeo.setAttribute('color', new THREE.Float32BufferAttribute(lineColors, 3));
-        tunnelGroup.add(
-          new THREE.LineSegments(
-            gridGeo,
-            new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.62 })
-          )
+        const gridMat = new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.62 });
+        const gridMesh = new THREE.LineSegments(gridGeo, gridMat);
+        ctx.gridGeo = gridGeo;
+        ctx.gridMat = gridMat;
+        ctx.gridMesh = gridMesh;
+        tunnelGroup.add(gridMesh);
+
+        // Soft architectural studio contact shadow under tunnel for Cool-White light mode
+        const shadowCanvas = document.createElement('canvas');
+        shadowCanvas.width = 128;
+        shadowCanvas.height = 128;
+        const sctx = shadowCanvas.getContext('2d');
+        if (sctx) {
+          const grad = sctx.createRadialGradient(64, 64, 6, 64, 64, 62);
+          grad.addColorStop(0, 'rgba(15, 23, 42, 0.14)');
+          grad.addColorStop(0.55, 'rgba(15, 23, 42, 0.05)');
+          grad.addColorStop(1, 'rgba(15, 23, 42, 0)');
+          sctx.fillStyle = grad;
+          sctx.fillRect(0, 0, 128, 128);
+        }
+        const shadowTex = new THREE.CanvasTexture(shadowCanvas);
+        const shadowPlane = new THREE.Mesh(
+          new THREE.PlaneGeometry(11.5, totalLen + 10),
+          new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, depthWrite: false })
         );
+        shadowPlane.rotation.x = -Math.PI / 2;
+        shadowPlane.position.set(0, -3.55, 0);
+        shadowPlane.visible = ctx.surfaceTheme === 'light';
+        ctx.shadowPlane = shadowPlane;
+        tunnelGroup.add(shadowPlane);
 
         // 2. Concrete trackbed, walkway, instanced sleepers, twin brushed-steel rails & catenary
         const bedMat = new THREE.MeshStandardMaterial({ color: 0x161c26, roughness: 0.88, metalness: 0.08 });
-        const bed = new THREE.Mesh(new THREE.BoxGeometry(3.5, 0.56, totalLen), bedMat);
-        bed.position.set(0, -2.06, 0);
+        ctx.bedMat = bedMat;
+        const bed = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.32, totalLen), bedMat);
+        bed.position.set(0, -2.18, 0);
+        ctx.bedMesh = bed;
         tunnelGroup.add(bed);
 
-        const walk = new THREE.Mesh(
-          new THREE.BoxGeometry(0.46, 0.34, totalLen),
-          new THREE.MeshStandardMaterial({ color: 0x1e2633, roughness: 0.82, metalness: 0.12 })
-        );
+        const walkMat = new THREE.MeshStandardMaterial({ color: 0x1e2633, roughness: 0.82, metalness: 0.12 });
+        ctx.walkMat = walkMat;
+        const walk = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.34, totalLen), walkMat);
         walk.position.set(-1.98, -1.72, 0);
+        ctx.walkMesh = walk;
         tunnelGroup.add(walk);
 
         const sleeperCount = Math.floor(totalLen / 0.65);
+        const sleeperMat = new THREE.MeshStandardMaterial({ color: 0x222b38, roughness: 0.86, metalness: 0.06 });
+        ctx.sleeperMat = sleeperMat;
         const sleepers = new THREE.InstancedMesh(
           new THREE.BoxGeometry(2.2, 0.14, 0.22),
-          new THREE.MeshStandardMaterial({ color: 0x222b38, roughness: 0.86, metalness: 0.06 }),
+          sleeperMat,
           sleeperCount
         );
         const dummy = new THREE.Object3D();
@@ -824,23 +1283,26 @@ export const TunnelCanvas3D: React.FC<TunnelCanvas3DProps> = ({
           sleepers.setMatrixAt(i, dummy.matrix);
         }
         sleepers.instanceMatrix.needsUpdate = true;
+        ctx.sleeperMesh = sleepers;
         tunnelGroup.add(sleepers);
 
         const railMat = new THREE.MeshStandardMaterial({ color: 0x9aa9bd, roughness: 0.26, metalness: 0.88 });
+        ctx.railMat = railMat;
         const railGeo = new THREE.BoxGeometry(0.085, 0.15, totalLen);
         const railL = new THREE.Mesh(railGeo, railMat);
-        railL.position.set(-0.72, -1.60, 0);
+        railL.position.set(-0.74, -1.96, 0);
         const railR = new THREE.Mesh(railGeo, railMat);
-        railR.position.set(0.72, -1.60, 0);
+        railR.position.set(0.74, -1.96, 0);
         tunnelGroup.add(railL, railR);
 
         const railLineMat = new THREE.LineBasicMaterial({ color: 0xcbd8eb, transparent: true, opacity: 0.40 });
-        for (const rx of [-0.72, 0.72]) {
+        ctx.railLineMat = railLineMat;
+        for (const rx of [-0.74, 0.74]) {
           tunnelGroup.add(
             new THREE.Line(
               new THREE.BufferGeometry().setFromPoints([
-                new THREE.Vector3(rx, -1.52, -totalLen / 2),
-                new THREE.Vector3(rx, -1.52, totalLen / 2),
+                new THREE.Vector3(rx, -1.88, -totalLen / 2),
+                new THREE.Vector3(rx, -1.88, totalLen / 2),
               ]),
               railLineMat
             )
@@ -852,31 +1314,36 @@ export const TunnelCanvas3D: React.FC<TunnelCanvas3DProps> = ({
           new THREE.MeshStandardMaterial({ color: 0x62748b, roughness: 0.4, metalness: 0.75 })
         );
         catBar.position.set(0, 2.28, 0);
+        ctx.catBarMesh = catBar;
         tunnelGroup.add(catBar);
 
-        // 3. Staggered 6-segment architectural cutaway lining + circular CAD seams
+        // 3. Staggered 6-segment architectural cutaway lining + per-block CAD staggered masonry wireframe
         const arcSpan = (Math.PI * 2) / SEG_COUNT;
         const baseGeo = createArcSegmentGeometry(R_IN, R_OUT, RING_WIDTH, 0, arcSpan, 10);
         ctx.solidMat = new THREE.MeshStandardMaterial({
           color: 0xffffff,
-          roughness: 0.68,
-          metalness: 0.22,
+          roughness: 0.55,
+          metalness: 0.10,
           transparent: true,
-          opacity: 0.32,
+          opacity: 0.30,
           depthWrite: false,
+          side: THREE.DoubleSide,
         });
 
         ctx.instanceMeta = [];
         ctx.segmentMesh = new THREE.InstancedMesh(baseGeo, ctx.solidMat, visualRings.length * SEG_COUNT);
         ctx.segmentMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
         const seamVerts: number[] = [];
+        const masonryVerts: number[] = [];
+        const masonryRingIdsList: number[] = [];
+        const masonryZList: number[] = [];
         const initCol = new THREE.Color(0x1b2330);
 
         let idx = 0;
         for (let rIdx = 0; rIdx < visualRings.length; rIdx++) {
           const rid = visualRings[rIdx];
           const z = ctx.ringZMap.get(rid) ?? 0;
-          const stagger = (rIdx % 2) * (arcSpan * 0.42);
+          const stagger = (rIdx % 2) * 0.38;
 
           const ribSteps = 32;
           for (let s = 0; s < ribSteps; s++) {
@@ -888,11 +1355,16 @@ export const TunnelCanvas3D: React.FC<TunnelCanvas3DProps> = ({
             );
           }
 
+          const zFront = z + RING_WIDTH * 0.44;
+          const zBack = z - RING_WIDTH * 0.44;
+          const wireR = R_OUT + 0.014;
+
           for (let sIdx = 0; sIdx < SEG_COUNT; sIdx++) {
             const segStart = stagger + sIdx * arcSpan;
             const midAngle = segStart + arcSpan * 0.5;
             const normA = ((midAngle % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
-            const isCutawaySector = normA < 1.48 || normA > 5.85;
+            // 对齐 concept-a-light.html 剖切角：敞开 +X 背侧，让 -X 与顶底错缝砌块完整朝向镜头
+            const isCutawaySector = normA > 5.35 || normA < 0.72;
 
             dummy.position.set(0, 0, z);
             dummy.rotation.set(0, 0, segStart);
@@ -906,19 +1378,72 @@ export const TunnelCanvas3D: React.FC<TunnelCanvas3DProps> = ({
               ringId: rid,
               blockId: SEG_CODES[sIdx],
               z,
+              segStart,
               isCutawaySector,
             });
             idx++;
+
+            if (!isCutawaySector) {
+              const aStart = segStart + 0.035;
+              const aEnd = segStart + arcSpan - 0.035;
+              const segSub = 4;
+              const pushEdge = (x0: number, y0: number, z0: number, x1: number, y1: number, z1: number) => {
+                masonryVerts.push(x0, y0, z0, x1, y1, z1);
+                masonryRingIdsList.push(rid, rid);
+                masonryZList.push(z, z);
+              };
+              for (let k = 0; k < segSub; k++) {
+                const a0 = aStart + ((aEnd - aStart) * k) / segSub;
+                const a1 = aStart + ((aEnd - aStart) * (k + 1)) / segSub;
+                const c0 = Math.cos(a0) * wireR;
+                const s0 = Math.sin(a0) * wireR;
+                const c1 = Math.cos(a1) * wireR;
+                const s1 = Math.sin(a1) * wireR;
+                // 前后环向弧线
+                pushEdge(c0, s0, zFront, c1, s1, zFront);
+                pushEdge(c0, s0, zBack, c1, s1, zBack);
+              }
+              // 管片块左右纵向接缝线
+              pushEdge(
+                Math.cos(aStart) * wireR, Math.sin(aStart) * wireR, zFront,
+                Math.cos(aStart) * wireR, Math.sin(aStart) * wireR, zBack
+              );
+              pushEdge(
+                Math.cos(aEnd) * wireR, Math.sin(aEnd) * wireR, zFront,
+                Math.cos(aEnd) * wireR, Math.sin(aEnd) * wireR, zBack
+              );
+            }
           }
         }
         ctx.segmentMesh.instanceMatrix.needsUpdate = true;
         if (ctx.segmentMesh.instanceColor) ctx.segmentMesh.instanceColor.needsUpdate = true;
         tunnelGroup.add(ctx.segmentMesh);
 
+        const masonryWireGeo = new THREE.BufferGeometry();
+        masonryWireGeo.setAttribute('position', new THREE.Float32BufferAttribute(masonryVerts, 3));
+        masonryWireGeo.setAttribute(
+          'color',
+          new THREE.Float32BufferAttribute(new Float32Array(masonryVerts.length), 3)
+        );
+        const masonryWireMat = new THREE.LineBasicMaterial({
+          vertexColors: true,
+          transparent: true,
+          opacity: 0.65,
+        });
+        const masonryWireMesh = new THREE.LineSegments(masonryWireGeo, masonryWireMat);
+        ctx.masonryWireGeo = masonryWireGeo;
+        ctx.masonryWireMat = masonryWireMat;
+        ctx.masonryWireMesh = masonryWireMesh;
+        ctx.masonryVertRingIds = Int32Array.from(masonryRingIdsList);
+        ctx.masonryVertZ = Float32Array.from(masonryZList);
+        tunnelGroup.add(masonryWireMesh);
+
         const seamGeo = new THREE.BufferGeometry();
         seamGeo.setAttribute('position', new THREE.Float32BufferAttribute(seamVerts, 3));
         ctx.seamMat = new THREE.LineBasicMaterial({ color: 0x455f80, transparent: true, opacity: 0.22 });
-        tunnelGroup.add(new THREE.LineSegments(seamGeo, ctx.seamMat));
+        const seamMesh = new THREE.LineSegments(seamGeo, ctx.seamMat);
+        ctx.seamMesh = seamMesh;
+        tunnelGroup.add(seamMesh);
 
         // 4. Structured GLSL LiDAR Point-Cloud Particle System
         const pointsPerRing = Math.min(400, Math.max(160, Math.floor(32000 / Math.max(1, visualRings.length))));
@@ -996,12 +1521,14 @@ export const TunnelCanvas3D: React.FC<TunnelCanvas3DProps> = ({
         ctx.ptMat = new THREE.ShaderMaterial({
           transparent: true,
           depthWrite: false,
-          blending: THREE.AdditiveBlending,
+          blending: ctx.surfaceTheme === 'light' ? THREE.NormalBlending : THREE.AdditiveBlending,
           uniforms: {
             uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 2) },
             uScanZ: { value: ctx.scanZ },
             uScanActive: { value: ctx.scanEnabled ? 1.0 : 0.0 },
-            uOpacity: { value: 0.95 },
+            uLightTheme: { value: ctx.surfaceTheme === 'light' ? 1.0 : 0.0 },
+            uLandingMode: { value: ctx.landingMode ? 1.0 : 0.0 },
+            uOpacity: { value: 0.92 },
             uSizeScale: { value: 1.14 },
           },
           vertexShader: `
@@ -1011,6 +1538,8 @@ export const TunnelCanvas3D: React.FC<TunnelCanvas3DProps> = ({
             uniform float uPixelRatio;
             uniform float uScanZ;
             uniform float uScanActive;
+            uniform float uLightTheme;
+            uniform float uLandingMode;
             uniform float uSizeScale;
             varying vec3 vColor;
             varying float vAlpha;
@@ -1018,12 +1547,17 @@ export const TunnelCanvas3D: React.FC<TunnelCanvas3DProps> = ({
               vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
               float dist = max(1.0, -mvPosition.z);
               float scanDist = abs(position.z - uScanZ);
-              float scanBoost = uScanActive * exp(-scanDist * scanDist * 0.14);
-              vec3 laserTint = vec3(0.42, 0.72, 1.0);
-              vColor = mix(aColor, laserTint, scanBoost * 0.70) * (1.0 + scanBoost * 0.78);
-              float fogFactor = exp(-pow(dist * 0.0125, 2.0));
-              vAlpha = clamp((aIntensity + scanBoost * 0.42) * fogFactor, 0.0, 1.0);
-              gl_PointSize = clamp((aSize * uSizeScale * (1.0 + scanBoost * 0.50)) * uPixelRatio * (18.5 / dist), 1.4, 10.0);
+              float scanBoost = uScanActive * exp(-scanDist * scanDist * 0.16);
+              vec3 laserTint = mix(vec3(0.42, 0.72, 1.0), vec3(0.05, 0.45, 0.96), uLightTheme);
+              float unscanned = uLandingMode * step(position.z, uScanZ);
+              vec3 wireCol = mix(vec3(0.28, 0.46, 0.76), vec3(0.22, 0.44, 0.86), uLightTheme);
+              vec3 baseCol = mix(aColor, wireCol, unscanned * 0.88);
+              vColor = mix(baseCol, laserTint, scanBoost * 0.76) * mix(1.0 + scanBoost * 0.72, 1.0, uLightTheme);
+              float fogDensity = mix(0.0125, 0.0042, uLightTheme);
+              float fogFactor = exp(-pow(dist * fogDensity, 2.0));
+              float baseAlpha = mix(aIntensity, aIntensity * 0.30, unscanned);
+              vAlpha = clamp((baseAlpha + scanBoost * 0.48) * fogFactor, 0.0, 1.0);
+              gl_PointSize = clamp((aSize * uSizeScale * (1.0 + scanBoost * 0.48)) * uPixelRatio * (18.5 / dist), 1.5, 9.5);
               gl_Position = projectionMatrix * mvPosition;
             }
           `,
@@ -1043,31 +1577,80 @@ export const TunnelCanvas3D: React.FC<TunnelCanvas3DProps> = ({
 
         tunnelGroup.add(new THREE.Points(ptGeo, ctx.ptMat));
 
-        ctx.scanRing = new THREE.Mesh(
-          new THREE.TorusGeometry(R_OUT + 0.16, 0.024, 8, 96),
-          new THREE.MeshBasicMaterial({ color: 0x60a5fa, transparent: true, opacity: 0.72 })
+        // Multi-layer luminous cobalt/sky laser wavefront scan plane (1:1 concept-a-light.html)
+        const scanGroup = new THREE.Group();
+        const scanDiscMat = new THREE.MeshBasicMaterial({
+          color: 0x0ea5e9,
+          transparent: true,
+          opacity: 0.09,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        });
+        scanDiscMat.userData = { baseOpacity: 0.09 };
+        const scanHaloMat = new THREE.MeshBasicMaterial({
+          color: 0x2563eb,
+          transparent: true,
+          opacity: 0.26,
+          depthWrite: false,
+        });
+        scanHaloMat.userData = { baseOpacity: 0.26 };
+        const scanCoreMat = new THREE.MeshBasicMaterial({
+          color: 0x2563eb,
+          transparent: true,
+          opacity: 0.96,
+        });
+        scanCoreMat.userData = { baseOpacity: 0.96 };
+        const scanInnerMat = new THREE.MeshBasicMaterial({
+          color: 0x0ea5e9,
+          transparent: true,
+          opacity: 0.92,
+        });
+        scanInnerMat.userData = { baseOpacity: 0.92 };
+        scanGroup.add(
+          new THREE.Mesh(new THREE.CircleGeometry(R_OUT + 0.18, 64), scanDiscMat),
+          new THREE.Mesh(new THREE.TorusGeometry(R_OUT + 0.18, 0.09, 8, 96), scanHaloMat),
+          new THREE.Mesh(new THREE.TorusGeometry(R_OUT + 0.18, 0.034, 10, 96), scanCoreMat),
+          new THREE.Mesh(new THREE.TorusGeometry(R_OUT + 0.14, 0.016, 8, 96), scanInnerMat)
         );
-        ctx.scanRing.visible = ctx.scanEnabled;
-        tunnelGroup.add(ctx.scanRing);
+        scanGroup.position.z = ctx.scanZ;
+        scanGroup.visible = ctx.heroShowcaseBlend > 0.01 || (ctx.scanEnabled && ctx.surfaceTheme === 'dark');
+        ctx.scanRing = scanGroup;
+        tunnelGroup.add(scanGroup);
 
         ctx.selectionGroup = new THREE.Group();
         ctx.selectionGroup.add(
           new THREE.Mesh(
-            new THREE.TorusGeometry(R_OUT + 0.18, 0.028, 8, 96),
-            new THREE.MeshBasicMaterial({ color: 0x60a5fa, transparent: true, opacity: 0.94 })
+            new THREE.TorusGeometry(R_OUT + 0.18, 0.034, 8, 96),
+            new THREE.MeshBasicMaterial({ color: 0x2563eb, transparent: true, opacity: 0.94 })
           ),
           new THREE.Mesh(
-            new THREE.TorusGeometry(R_IN - 0.05, 0.016, 6, 72),
-            new THREE.MeshBasicMaterial({ color: 0x93c5fd, transparent: true, opacity: 0.58 })
+            new THREE.TorusGeometry(R_IN - 0.05, 0.018, 6, 72),
+            new THREE.MeshBasicMaterial({ color: 0x0ea5e9, transparent: true, opacity: 0.62 })
           )
         );
         const selZ = ctx.selectedRingId !== null ? ctx.ringZMap.get(ctx.selectedRingId) : undefined;
         ctx.selectionGroup.position.z = selZ ?? 0;
-        ctx.selectionGroup.visible = selZ !== undefined;
+        ctx.selectionGroup.visible = !ctx.landingMode && ctx.gradeMap.size > 0 && selZ !== undefined;
         tunnelGroup.add(ctx.selectionGroup);
 
-        ctx.syncMode();
-        ctx.syncColors();
+        ctx.syncTheme();
+      },
+      applyHeroViewOffset(wArg?: number, hArg?: number) {
+        const w = wArg ?? (stageSizeRef.current.w || container.clientWidth || window.innerWidth);
+        const h = hArg ?? (stageSizeRef.current.h || container.clientHeight || window.innerHeight);
+        if (w < 10 || h < 10) return;
+        const rawBlend = THREE.MathUtils.clamp(ctx.heroShowcaseBlend, 0, 1);
+        const easedBlend = rawBlend * rawBlend * (3 - 2 * rawBlend);
+        if (easedBlend > 0.001) {
+          // 负 X 偏移将渲染画面整体向右平移 +14% 视口宽度，无透视畸变，为左侧标题留出充裕白区
+          const offsetX = Math.round(-0.14 * easedBlend * w);
+          camera.setViewOffset(w, h, offsetX, 0, w, h);
+        } else if (camera.view) {
+          camera.clearViewOffset();
+        } else {
+          camera.aspect = w / h;
+          camera.updateProjectionMatrix();
+        }
       },
       resizeNow() {
         const w = container.clientWidth;
@@ -1075,7 +1658,7 @@ export const TunnelCanvas3D: React.FC<TunnelCanvas3DProps> = ({
         if (w < 10 || h < 10) return;
         stageSizeRef.current = { w, h };
         camera.aspect = w / h;
-        camera.updateProjectionMatrix();
+        ctx.applyHeroViewOffset(w, h);
         renderer.setSize(w, h, false);
         if (ctx.ptMat) {
           ctx.ptMat.uniforms.uPixelRatio.value = Math.min(window.devicePixelRatio || 1, 2);
@@ -1084,8 +1667,14 @@ export const TunnelCanvas3D: React.FC<TunnelCanvas3DProps> = ({
     };
 
     engineRef.current = ctx;
+    stageSizeRef.current = { w: w0, h: h0 };
+    ctx.applyHeroViewOffset(w0, h0);
 
-    const ro = new ResizeObserver(() => ctx.resizeNow());
+    const ro = new ResizeObserver(() => {
+      // 720ms FLIP 空间飞行期间严格跳过 WebGL 画布重分配，着陆瞬间单次对齐
+      if (isFlightMorphingRef.current) return;
+      ctx.resizeNow();
+    });
     ro.observe(container);
 
     // 方案 A · 零延迟 1:1 Mac 触控板手势引擎（对齐 Figma / Apple 地图 / Spline 触控板标准）：
@@ -1237,8 +1826,16 @@ export const TunnelCanvas3D: React.FC<TunnelCanvas3DProps> = ({
     };
 
     const handleTrackpadWheel = (ev: WheelEvent) => {
+      // Landing Hero 模式下让普通上下页面滚动透传，绝不劫持落地页长滚浏览
+      if (ctx.landingMode && !ev.ctrlKey) {
+        return;
+      }
       // 仅在双指捏合缩放（ctrlKey）或视口已通过点击/全屏激活交互时拦截滚轮，避免普通上下滚页面被 3D 视口劫持卡住
-      const isInteractive = ev.ctrlKey || canvas.dataset.wheelActive === 'true' || Boolean(canvas.closest('[role="dialog"]'));
+      const isInteractive =
+        ev.ctrlKey ||
+        canvas.dataset.wheelActive === 'true' ||
+        Boolean(canvas.closest('dialog')) ||
+        Boolean(canvas.closest('[role="dialog"]'));
       if (!isInteractive) {
         return;
       }
@@ -1338,34 +1935,96 @@ export const TunnelCanvas3D: React.FC<TunnelCanvas3DProps> = ({
 
       if (ctx.orbitAnim) {
         const t = Math.min(1, (now - ctx.orbitAnim.startTime) / ctx.orbitAnim.duration);
-        const ease = 1 - Math.pow(1 - t, 3);
+        const ease = 1 - Math.pow(1 - t, 3.6);
         camera.position.lerpVectors(ctx.orbitAnim.startPos, ctx.orbitAnim.endPos, ease);
         controls.target.lerpVectors(ctx.orbitAnim.startTarget, ctx.orbitAnim.endTarget, ease);
         if (t >= 1) ctx.orbitAnim = null;
       }
 
-      if (ctx.isEntryView && !ctx.orbitAnim && ctx.scanEnabled) {
-        camera.position.y = 6.4 + Math.sin(now * 0.00028) * 0.22;
+      if (ctx.isEntryView && !ctx.orbitAnim && ctx.scanEnabled && !ctx.landingMode) {
+        camera.position.y = 8.4 + Math.sin(now * 0.00028) * 0.22;
       }
 
-      if (ctx.scanEnabled && ctx.ptMat && ctx.scanRing) {
-        ctx.scanZ -= dt * 11.5;
+      // 560ms 连续颜色与激光波前溶散（Hero 猩红/钴蓝 <-> Workbench 诊断色/石板），杜绝 1 帧瞬间变灰
+      let didBlendStep = false;
+      if (Math.abs(ctx.heroShowcaseBlend - ctx.heroBlendTarget) > 0.0005) {
+        const step = dt / 0.56;
+        if (ctx.heroShowcaseBlend < ctx.heroBlendTarget) {
+          ctx.heroShowcaseBlend = Math.min(ctx.heroBlendTarget, ctx.heroShowcaseBlend + step);
+        } else {
+          ctx.heroShowcaseBlend = Math.max(ctx.heroBlendTarget, ctx.heroShowcaseBlend - step);
+        }
+        ctx.applyHeroViewOffset();
+        didBlendStep = true;
+      }
+
+      if (ctx.scanEnabled && !ctx.scanPaused && ctx.ptMat && ctx.scanRing) {
+        const speed = ctx.landingMode ? 8.2 : 11.5;
+        ctx.scanZ -= dt * speed;
         if (ctx.scanZ < ctx.zMin - 4) ctx.scanZ = ctx.zMax + 4;
         ctx.ptMat.uniforms.uScanZ.value = ctx.scanZ;
         ctx.scanRing.position.z = ctx.scanZ;
+
+        if (ctx.landingMode && ctx.ringList.length > 0) {
+          const span = Math.max(1, ctx.zMax - ctx.zMin);
+          const norm = THREE.MathUtils.clamp((ctx.zMax - ctx.scanZ) / span, 0, 1);
+          const ringIdx = Math.min(ctx.ringList.length - 1, Math.floor(norm * ctx.ringList.length));
+          const curRing = ctx.ringList[ringIdx];
+          if (curRing !== ctx.lastWavefrontRing) {
+            ctx.lastWavefrontRing = curRing;
+            ctx.syncColors();
+            didBlendStep = false;
+            const meter = Number((ringIdx * 1.12).toFixed(1));
+            onScanTelemetryRef.current?.({ ringId: curRing, meter });
+          }
+        }
+      }
+
+      if (didBlendStep) {
+        ctx.syncColors();
       }
 
       controls.update();
       renderer.render(scene, camera);
 
-      // Project OpenCV 3D bounding boxes strictly inside parent Stage container dimensions
-      if (ctx.showCvBoxes && ctx.viewMode !== 'unfold2d') {
+      // Project 3D-tracked floating scan datum pill (SCAN Rxxx · XX.Xm) in Landing overview mode
+      const pill = scanPillRef.current;
+      if (pill) {
+        if (ctx.landingMode && ctx.cameraPreset === 'overview' && ctx.ringList.length > 0) {
+          const w = stageSizeRef.current.w || container.clientWidth;
+          const h = stageSizeRef.current.h || container.clientHeight;
+          projV.set(0, R_OUT + 0.65, ctx.scanZ);
+          projV.project(camera);
+          const sx = (projV.x * 0.5 + 0.5) * w;
+          const sy = (-projV.y * 0.5 + 0.5) * h;
+          const inBounds =
+            projV.z >= -1 &&
+            projV.z <= 1 &&
+            sx > w * 0.44 &&
+            sx < w - 100 &&
+            sy > 78 &&
+            sy < h - 130;
+          if (inBounds) {
+            const firstRing = ctx.ringList[0] ?? 100;
+            const meter = Math.max(0, (ctx.lastWavefrontRing - firstRing) * 1.12).toFixed(1);
+            pill.textContent = `SCAN R${ctx.lastWavefrontRing} · ${meter}m`;
+            pill.style.display = 'block';
+            pill.style.transform = `translate3d(${Math.round(sx)}px, ${Math.round(sy - 10)}px, 0) translate(-50%, -100%)`;
+          } else {
+            pill.style.display = 'none';
+          }
+        } else {
+          pill.style.display = 'none';
+        }
+      }
+
+      // Project OpenCV 3D bounding boxes strictly inside parent Stage container dimensions (suppressed in Landing Hero mode)
+      if (!ctx.landingMode && ctx.showCvBoxes && ctx.viewMode !== 'unfold2d') {
         const w = stageSizeRef.current.w || container.clientWidth;
         const h = stageSizeRef.current.h || container.clientHeight;
         if (w < 60 || h < 60) return;
 
         const leftBound = 14;
-        const rightBound = Math.max(120, w - 190);
         const topBound = 36;
         const bottomBound = Math.max(100, h - 34);
         const placed: Array<{ l: number; t: number; r: number; b: number }> = [];
@@ -1401,14 +2060,16 @@ export const TunnelCanvas3D: React.FC<TunnelCanvas3DProps> = ({
           const left = Math.round(sx - bw / 2);
           const top = Math.round(sy - bh / 2);
 
-          if (left < leftBound || left > rightBound || top < topBound || top + bh > bottomBound) {
+          const cachedTagW = ctx.cvTagWidthMap.get(t.id) ?? 250;
+          const footprintW = Math.max(bw, cachedTagW);
+          if (left < leftBound || left + footprintW > w - 12 || top < topBound || top + bh > bottomBound) {
             el.style.display = 'none';
             continue;
           }
 
-          const cand = { l: left, t: top - 28, r: left + Math.max(bw, 200), b: top + bh + 22 };
+          const cand = { l: left - 2, t: top - 32, r: left + footprintW + 4, b: top + bh + 28 };
           const overlaps = placed.some(
-            (p) => !(cand.r + 10 < p.l || cand.l > p.r + 10 || cand.b + 8 < p.t || cand.t > p.b + 8)
+            (p) => !(cand.r + 12 < p.l || cand.l > p.r + 12 || cand.b + 10 < p.t || cand.t > p.b + 10)
           );
           if (overlaps) {
             el.style.display = 'none';
@@ -1420,6 +2081,16 @@ export const TunnelCanvas3D: React.FC<TunnelCanvas3DProps> = ({
           el.style.width = `${bw}px`;
           el.style.height = `${bh}px`;
           el.style.transform = `translate3d(${left}px, ${top}px, 0)`;
+
+          // 首次可见渲染后按需更新真实宽度缓存，兜底隐藏态初始化未排版时的测量偏差
+          const tagNode = el.querySelector('.cv-tag') as HTMLElement | null;
+          const subNode = el.querySelector('.cv-sub') as HTMLElement | null;
+          const liveW = Math.ceil(
+            Math.max(tagNode?.offsetWidth ?? 0, subNode?.offsetWidth ?? 0)
+          );
+          if (liveW > cachedTagW) {
+            ctx.cvTagWidthMap.set(t.id, liveW);
+          }
         }
       }
     };
@@ -1488,24 +2159,70 @@ export const TunnelCanvas3D: React.FC<TunnelCanvas3DProps> = ({
     ctx.syncCvDom(targets);
   }, [ringResults, liveRingGrades, anomalyRings, redlineHits, visionItems, filterGrade, countermeasureSections, windowRings]);
 
-  // Sync mode, OpenCV visibility, Entry/Workbench transition, inspector collapse
+  // Sync mode, OpenCV visibility, surfaceTheme, landingMode, scanPaused, Entry/Workbench transition
   useEffect(() => {
     const ctx = engineRef.current;
     if (!ctx) return;
-    const entryChanged = ctx.isEntryView !== isEntryView;
-    ctx.isEntryView = isEntryView;
+    const themeChanged = ctx.surfaceTheme !== surfaceTheme;
+    const landingChanged = ctx.landingMode !== landingMode;
+    const entryChanged = ctx.isEntryView !== (landingMode || isEntryView);
+
+    ctx.surfaceTheme = surfaceTheme;
+    ctx.landingMode = landingMode;
+    ctx.isEntryView = landingMode || isEntryView;
     ctx.viewMode = viewMode;
     ctx.showCvBoxes = showCvBoxes;
     ctx.inspectorCollapsed = inspectorCollapsed;
-    ctx.syncMode();
+    ctx.scanPaused = scanPaused;
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    ctx.scanEnabled = !reduced && !scanPaused;
+    ctx.heroBlendTarget = landingMode ? 1 : 0;
+    if (reduced && landingChanged) {
+      ctx.heroShowcaseBlend = ctx.heroBlendTarget;
+    }
+
+    if (ctx.ptMat) {
+      ctx.ptMat.uniforms.uScanActive.value = ctx.scanEnabled || landingMode ? 1.0 : 0.0;
+    }
+
+    if (themeChanged || landingChanged) {
+      ctx.syncTheme();
+    } else {
+      ctx.syncMode();
+    }
 
     if (hudRef.current) {
-      hudRef.current.classList.toggle('is-hidden', !showCvBoxes || viewMode === 'unfold2d');
+      hudRef.current.classList.toggle(
+        'is-hidden',
+        landingMode || !showCvBoxes || viewMode === 'unfold2d'
+      );
     }
-    if (entryChanged) {
-      ctx.setCameraPreset(isEntryView, false);
+    if (landingChanged) {
+      if (landingMode) {
+        ctx.applyHeroPreset(ctx.cameraPreset, false);
+      } else {
+        ctx.setCameraPreset(false, false);
+        if (ctx.selectionGroup) {
+          const z = selectedRingId !== null ? ctx.ringZMap.get(selectedRingId) : undefined;
+          if (z !== undefined && ctx.gradeMap.size > 0) {
+            ctx.selectionGroup.position.z = z;
+            ctx.selectionGroup.visible = true;
+          } else {
+            ctx.selectionGroup.visible = false;
+          }
+        }
+      }
+    } else if (entryChanged) {
+      ctx.setCameraPreset(ctx.isEntryView, false);
     }
-  }, [viewMode, showCvBoxes, isEntryView, inspectorCollapsed]);
+  }, [viewMode, showCvBoxes, isEntryView, inspectorCollapsed, surfaceTheme, landingMode, scanPaused, selectedRingId]);
+
+  // Sync Hero camera preset changes smoothly in Landing mode
+  useEffect(() => {
+    const ctx = engineRef.current;
+    if (!ctx || !landingMode) return;
+    ctx.applyHeroPreset(cameraPreset, false);
+  }, [cameraPreset, landingMode]);
 
   // Sync selected ring laser reticle
   useEffect(() => {
@@ -1515,9 +2232,10 @@ export const TunnelCanvas3D: React.FC<TunnelCanvas3DProps> = ({
     for (const el of ctx.cvDomMap.values()) {
       el.dataset.selected = Number(el.dataset.ringId) === selectedRingId ? 'true' : 'false';
     }
+    if (ctx.landingMode) return;
     if (selectedRingId !== null && ctx.selectionGroup) {
       const z = ctx.ringZMap.get(selectedRingId);
-      if (z !== undefined) {
+      if (z !== undefined && ctx.gradeMap.size > 0) {
         ctx.selectionGroup.position.z = z;
         ctx.selectionGroup.visible = true;
       } else {
@@ -1528,24 +2246,33 @@ export const TunnelCanvas3D: React.FC<TunnelCanvas3DProps> = ({
 
   useEffect(() => {
     const ctx = engineRef.current;
-    if (!ctx || focusRingNonce === 0 || selectedRingId === null) return;
+    if (!ctx || ctx.landingMode || focusRingNonce === 0 || selectedRingId === null) return;
     ctx.focusRing(selectedRingId, false, true);
   }, [focusRingNonce, selectedRingId]);
 
   useEffect(() => {
     const ctx = engineRef.current;
     if (!ctx || resetCameraNonce === 0) return;
-    ctx.setCameraPreset(ctx.isEntryView, false);
+    if (ctx.landingMode) {
+      ctx.applyHeroPreset(ctx.cameraPreset, false);
+    } else {
+      ctx.setCameraPreset(ctx.isEntryView, false);
+    }
   }, [resetCameraNonce]);
 
   useEffect(() => {
-    if (!visible) return;
+    if (!visible || isFlightMorphing) return;
     const id = requestAnimationFrame(() => engineRef.current?.resizeNow());
     return () => cancelAnimationFrame(id);
-  }, [visible, inspectorCollapsed]);
+  }, [visible, inspectorCollapsed, isFlightMorphing]);
 
   return (
-    <>
+    <div
+      data-surface-theme={surfaceTheme}
+      className={`relative h-full w-full ${
+        surfaceTheme === 'light' ? 'bg-transparent' : 'bg-[#131B29]'
+      }`}
+    >
       <div
         ref={containerRef}
         id="stage-root"
@@ -1559,11 +2286,17 @@ export const TunnelCanvas3D: React.FC<TunnelCanvas3DProps> = ({
         />
       </div>
       <div
+        ref={scanPillRef}
+        style={{ display: 'none' }}
+        aria-hidden="true"
+        className="pointer-events-none absolute left-0 top-0 z-10 whitespace-nowrap rounded-[6px] bg-[#0F172A]/90 px-2.5 py-1 font-mono text-[12px] font-bold text-white shadow-sm tabular-nums"
+      />
+      <div
         ref={hudRef}
         id="opencv-hud-layer"
-        className={!showCvBoxes || viewMode === 'unfold2d' ? 'is-hidden' : ''}
+        className={landingMode || !showCvBoxes || viewMode === 'unfold2d' ? 'is-hidden' : ''}
         aria-label="三维病害检测方框叠加层"
       />
-    </>
+    </div>
   );
 };

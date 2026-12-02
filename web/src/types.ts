@@ -1,8 +1,6 @@
 export type ViewMode = 'hybrid' | 'particle' | 'solid' | 'unfold2d';
-export type RightTab = 'timeline' | 'vision' | 'report';
 export type GradeFilter = 'all' | '5' | '4' | '3' | '1-2' | 'redline';
 export type ReplaySpeed = '1' | '2' | 'instant';
-export type DrawerSection = 'datasets' | 'photos' | 'history';
 
 export interface DatasetSummary {
   dataset_id: string;

@@ -1,0 +1,210 @@
+/* Cool-White Concept A Landing styles (self-contained inside components/landing) */
+
+.landing-drafting-hero {
+  background-color: #F5F7FA;
+  background-image:
+    radial-gradient(circle at 68% 45%, #FFFFFF 0%, #F9FBFD 54%, #EEF3F8 100%),
+    linear-gradient(to right, rgba(203, 213, 225, 0.28) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(203, 213, 225, 0.28) 1px, transparent 1px);
+  background-size: 100% 100%, 64px 64px, 64px 64px;
+  background-position: 0 0, -1px -1px, -1px -1px;
+}
+
+.landing-drafting-grid-overlay {
+  background-image:
+    linear-gradient(to right, rgba(203, 213, 225, 0.34) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(203, 213, 225, 0.34) 1px, transparent 1px);
+  background-size: 64px 64px;
+  mask-image: radial-gradient(ellipse 88% 82% at 62% 48%, rgba(0, 0, 0, 0.85) 0%, rgba(0, 0, 0, 0.22) 72%, transparent 100%);
+  -webkit-mask-image: radial-gradient(ellipse 88% 82% at 62% 48%, rgba(0, 0, 0, 0.85) 0%, rgba(0, 0, 0, 0.22) 72%, transparent 100%);
+}
+
+/* Hero chrome exit (160ms fade/lift) & reverse return stagger enter (320ms) */
+.landing-hero-chrome {
+  transition:
+    opacity 160ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.landing-hero-chrome[data-exiting='true'] {
+  opacity: 0;
+  transform: translateY(-8px);
+  pointer-events: none;
+}
+
+@keyframes tcLandingHeroEnterUp {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes tcLandingHeroEnterDown {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes tcLandingScrimEnter {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .landing-hero-chrome[data-entering='scrim'] {
+    animation: tcLandingScrimEnter 280ms cubic-bezier(0.22, 1, 0.36, 1) 80ms both;
+  }
+
+  .landing-hero-chrome[data-entering='hud'] {
+    animation: tcLandingHeroEnterDown 320ms cubic-bezier(0.22, 1, 0.36, 1) 140ms both;
+  }
+
+  .landing-hero-chrome[data-entering='copy'] {
+    animation: tcLandingHeroEnterUp 320ms cubic-bezier(0.22, 1, 0.36, 1) 200ms both;
+  }
+
+  .landing-hero-chrome[data-entering='dock'] {
+    animation: tcLandingHeroEnterUp 320ms cubic-bezier(0.22, 1, 0.36, 1) 260ms both;
+  }
+}
+
+/* Tactile button response */
+.landing-btn {
+  transition:
+    background-color 140ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 140ms cubic-bezier(0.22, 1, 0.36, 1),
+    color 140ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 140ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 140ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .landing-btn:active:not(:disabled) {
+    transform: scale(0.98);
+  }
+}
+
+/* Working @keyframes .panel-swap enter transition for Diff / Vision / System / Trace panels */
+@keyframes tcLandingPanelEnter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .panel-swap {
+    animation: tcLandingPanelEnter 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+}
+
+/* Subtle animated signal pulse along the horizontal Multi-Agent pipeline track */
+@keyframes tcPipelineSignal {
+  0% {
+    transform: translateX(-100%);
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.9;
+  }
+  80% {
+    opacity: 0.9;
+  }
+  100% {
+    transform: translateX(320%);
+    opacity: 0;
+  }
+}
+
+.pipeline-track {
+  position: relative;
+  overflow: hidden;
+}
+
+.pipeline-track-pulse {
+  position: absolute;
+  inset-block: 0;
+  left: 0;
+  width: 32%;
+  border-radius: 999px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .pipeline-track-pulse {
+    animation: tcPipelineSignal 2.6s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .panel-swap {
+    animation: none !important;
+    transition: opacity 120ms ease;
+  }
+
+  .landing-hero-chrome {
+    transition: opacity 150ms ease !important;
+  }
+
+  .landing-hero-chrome[data-exiting='true'] {
+    transform: none !important;
+  }
+
+  .landing-hero-chrome[data-entering] {
+    animation: tcLandingScrimEnter 150ms ease both !important;
+  }
+
+  .landing-btn {
+    transition:
+      background-color 140ms ease,
+      border-color 140ms ease,
+      color 140ms ease !important;
+  }
+
+  .landing-pulse-dot,
+  .pipeline-track-pulse {
+    animation: none !important;
+  }
+
+  .pipeline-track-pulse {
+    width: 100%;
+    opacity: 0.35;
+  }
+}
+
+@keyframes tcLandingPulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.4;
+  }
+}
+
+.landing-pulse-dot {
+  animation: tcLandingPulse 1.8s ease-in-out infinite;
+  box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.16);
+}
+
+/* Before/After comparison slider handle */
+.ba-slider-handle:focus-visible {
+  outline: 2px solid #2563EB;
+  outline-offset: 3px;
+}

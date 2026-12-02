@@ -6,40 +6,38 @@ export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElemen
   size?: 'sm' | 'md' | 'lg';
 }
 
-export const Button: React.FC<ButtonProps> = ({
-  variant = 'secondary',
-  size = 'md',
-  className = '',
-  type = 'button',
-  ...rest
-}) => {
-  // 桌面 ≥34px（严守 DESIGN.md ≥32px），移动端统一 ≥44px 触摸目标
-  const sizeCls =
-    size === 'sm'
-      ? 'min-h-[44px] sm:min-h-[34px] px-3 text-[13.5px] gap-1.5'
-      : size === 'lg'
-        ? 'min-h-[44px] px-5 text-[15px] gap-2'
-        : 'min-h-[44px] sm:min-h-[40px] px-4 text-[14.5px] gap-2';
+export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
+  ({ variant = 'secondary', size = 'md', className = '', type = 'button', ...rest }, ref) => {
+    // 桌面 ≥34px（严守 DESIGN.md ≥32px），移动端统一 ≥44px 触摸目标
+    const sizeCls =
+      size === 'sm'
+        ? 'min-h-[44px] sm:min-h-[34px] px-3 text-[13.5px] gap-1.5'
+        : size === 'lg'
+          ? 'min-h-[44px] px-5 text-[15px] gap-2'
+          : 'min-h-[44px] sm:min-h-[40px] px-4 text-[14.5px] gap-2';
 
-  const variantCls =
-    variant === 'primary'
-      ? 'bg-[#2563EB] text-white border border-[#2563EB] hover:bg-[#1D4ED8] hover:border-[#1D4ED8]'
-      : variant === 'danger'
-        ? 'bg-[#DC2626] text-white border border-[#DC2626] hover:bg-[#B91C1C]'
-        : variant === 'amber'
-          ? 'bg-[#FFFBEB] text-[#92400E] border border-[#FCD34D] hover:bg-[#FEF3C7]'
-          : variant === 'ghost'
-            ? 'bg-transparent text-[#475569] border border-transparent hover:bg-[#F1F5F9] hover:text-[#0F172A]'
-            : 'bg-white text-[#0F172A] border border-[#CBD5E1] hover:bg-[#F8FAFC] hover:border-[#94A3B8]';
+    const variantCls =
+      variant === 'primary'
+        ? 'bg-[#2563EB] text-white border border-[#2563EB] hover:bg-[#1D4ED8] hover:border-[#1D4ED8]'
+        : variant === 'danger'
+          ? 'bg-[#DC2626] text-white border border-[#DC2626] hover:bg-[#B91C1C]'
+          : variant === 'amber'
+            ? 'bg-[#FFFBEB] text-[#92400E] border border-[#FCD34D] hover:bg-[#FEF3C7]'
+            : variant === 'ghost'
+              ? 'bg-transparent text-[#475569] border border-transparent hover:bg-[#F1F5F9] hover:text-[#0F172A]'
+              : 'bg-white text-[#0F172A] border border-[#CBD5E1] hover:bg-[#F8FAFC] hover:border-[#94A3B8]';
 
-  return (
-    <button
-      type={type}
-      className={`press-btn inline-flex items-center justify-center rounded-[8px] font-semibold whitespace-nowrap disabled:cursor-not-allowed disabled:opacity-50 ${sizeCls} ${variantCls} ${className}`}
-      {...rest}
-    />
-  );
-};
+    return (
+      <button
+        ref={ref}
+        type={type}
+        className={`press-btn inline-flex items-center justify-center rounded-[8px] font-semibold whitespace-nowrap disabled:cursor-not-allowed disabled:opacity-50 ${sizeCls} ${variantCls} ${className}`}
+        {...rest}
+      />
+    );
+  }
+);
+Button.displayName = 'Button';
 
 export interface BadgeProps {
   tone?: 'neutral' | 'accent' | 'green' | 'amber' | 'orange' | 'red';
@@ -77,9 +75,12 @@ export interface NativeDialogProps {
   subtitle?: string;
   icon?: React.ReactNode;
   maxWidthClass?: string;
+  initialFocusRef?: React.RefObject<HTMLElement | null>;
   children: React.ReactNode;
-  footer?: React.ReactNode;
+  footer?: React.ReactNode | ((requestClose: () => void) => React.ReactNode);
 }
+
+const DIALOG_EXIT_MS = 160;
 
 export const NativeDialog: React.FC<NativeDialogProps> = ({
   open,
@@ -88,12 +89,14 @@ export const NativeDialog: React.FC<NativeDialogProps> = ({
   subtitle,
   icon,
   maxWidthClass = 'max-w-[920px]',
+  initialFocusRef,
   children,
   footer,
 }) => {
   const dlgRef = useRef<HTMLDialogElement | null>(null);
   const titleId = useId();
   const closingRef = useRef(false);
+  const closeTimerRef = useRef<number | null>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
 
@@ -111,25 +114,42 @@ export const NativeDialog: React.FC<NativeDialogProps> = ({
     }
     closingRef.current = true;
     el.classList.add('closing');
-    window.setTimeout(() => {
+    if (closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current);
+    }
+    closeTimerRef.current = window.setTimeout(() => {
+      closeTimerRef.current = null;
       el.classList.remove('closing');
       if (el.open) el.close();
       closingRef.current = false;
       onCloseRef.current();
-    }, 170);
+    }, DIALOG_EXIT_MS);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (closeTimerRef.current !== null) {
+        window.clearTimeout(closeTimerRef.current);
+      }
+    };
   }, []);
 
   useEffect(() => {
     const el = dlgRef.current;
     if (!el) return;
     if (open && !el.open) {
+      closingRef.current = false;
       el.classList.remove('closing');
       el.showModal();
+      if (initialFocusRef?.current) {
+        initialFocusRef.current.focus();
+      }
     } else if (!open && el.open) {
+      closingRef.current = false;
       el.classList.remove('closing');
       el.close();
     }
-  }, [open]);
+  }, [initialFocusRef, open]);
 
   useEffect(() => {
     const el = dlgRef.current;
@@ -148,6 +168,8 @@ export const NativeDialog: React.FC<NativeDialogProps> = ({
       el.removeEventListener('click', onClickBackdrop);
     };
   }, [requestClose]);
+
+  const resolvedFooter = typeof footer === 'function' ? footer(requestClose) : footer;
 
   return (
     <dialog
@@ -173,12 +195,62 @@ export const NativeDialog: React.FC<NativeDialogProps> = ({
         </button>
       </div>
       <div className="scroller min-h-0 flex-1 overflow-y-auto px-6 py-5">{children}</div>
-      {footer && (
+      {resolvedFooter && (
         <div className="flex items-center justify-end gap-3 border-t border-[#E2E8F0] bg-[#F8FAFC] px-6 py-3.5">
-          {footer}
+          {resolvedFooter}
         </div>
       )}
     </dialog>
+  );
+};
+
+export interface ConfirmDialogProps {
+  open: boolean;
+  title: string;
+  description: string;
+  confirmLabel?: string;
+  cancelLabel?: string;
+  danger?: boolean;
+  onConfirm: () => void;
+  onCancel: () => void;
+}
+
+export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
+  open,
+  title,
+  description,
+  confirmLabel = '确认',
+  cancelLabel = '取消',
+  danger = true,
+  onConfirm,
+  onCancel,
+}) => {
+  const cancelRef = useRef<HTMLButtonElement | null>(null);
+  return (
+    <NativeDialog
+      open={open}
+      onClose={onCancel}
+      title={title}
+      maxWidthClass="max-w-[460px]"
+      initialFocusRef={cancelRef}
+      footer={(requestClose) => (
+        <>
+          <Button ref={cancelRef} variant="secondary" onClick={requestClose}>
+            {cancelLabel}
+          </Button>
+          <Button
+            variant={danger ? 'danger' : 'primary'}
+            onClick={() => {
+              onConfirm();
+            }}
+          >
+            {confirmLabel}
+          </Button>
+        </>
+      )}
+    >
+      <p className="text-[14.5px] leading-relaxed text-[#334155]">{description}</p>
+    </NativeDialog>
   );
 };
 
