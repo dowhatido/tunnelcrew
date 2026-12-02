@@ -374,7 +374,11 @@ class ProviderManager:
             if cli is None or cli.is_closed:
                 cli = httpx.Client(
                     timeout=timeout_s,
-                    limits=httpx.Limits(max_keepalive_connections=8, max_connections=16),
+                    limits=httpx.Limits(
+                        max_keepalive_connections=8,
+                        max_connections=16,
+                        keepalive_expiry=15.0,
+                    ),
                 )
                 self._run_clients[run_id] = cli
             else:
@@ -699,7 +703,7 @@ class ProviderManager:
         last_err_msg = ERROR_ZH_MAP["network"]
         t0 = time.monotonic()
 
-        net_retries_left = max(0, min(1, int(max_retries)))
+        net_retries_left = max(0, min(2, int(max_retries)))
         dropped_response_format = False
         expanded_tokens = False
 
@@ -736,8 +740,16 @@ class ProviderManager:
                 if cancel_event is not None and cancel_event.is_set():
                     raise ProviderCallError("cancelled", ERROR_ZH_MAP["cancelled"], int((time.monotonic() - t0) * 1000))
                 last_err_code, last_err_msg = self._classify_http_error(exc, None)
-                if last_err_code == "timeout" and net_retries_left > 0:
+                if last_err_code in ("timeout", "network") and net_retries_left > 0:
                     net_retries_left -= 1
+                    # 强制丢弃半断开的长连接池，重试时重建全新 TLS 连接
+                    if not ephemeral and run_id:
+                        self.close_run_client(run_id)
+                    if cancel_event is not None:
+                        if cancel_event.wait(0.45):
+                            raise ProviderCallError("cancelled", ERROR_ZH_MAP["cancelled"], int((time.monotonic() - t0) * 1000))
+                    else:
+                        time.sleep(0.45)
                     continue
                 break
             else:
@@ -845,7 +857,7 @@ class ProviderManager:
         temperature: float = 0.0,
         max_tokens: int = 2048,
         timeout_s: float = 25.0,
-        max_retries: int = 1,
+        max_retries: int = 2,
         response_format: dict[str, Any] | None = None,
         route_override: dict[str, Any] | None = None,
         cancel_event: threading.Event | None = None,

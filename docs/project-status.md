@@ -1,10 +1,12 @@
 # TunnelCrew 项目当前状态（Project Status）
 
-- **最后更新**：2026-11-30
-- **当前阶段**：`completed`（TunnelCrew v3.1 档位 1：论文级算法成果可视化、3 轮确定性稳定性压测、高可用模型网关容灾与取消瞬断全栈交付并通过 `ego lite` 双视口验收）
-- **最近 Change**：`CHG-20261130-tunnelcrew-v31-tier1-paper-gateway`（风险等级 `L2`，状态 `completed`）
+- **最后更新**：2026-12-02
+- **当前阶段**：`completed`（TunnelCrew v4.1.3 工作台已完成：独立分离「纯实拍照片诊断」与「国标权威基准算例」、支持整文件夹上传、补强模型网关瞬断自动重建连接池重试与失败态真实归因文案，全量通过后端 16/16 回归与实网端到端验证）
+- **最近 Change**：`CHG-20261130-tunnelcrew-v4-frontend-overhaul`（风险等级 `L2`，状态 `completed`；改版前 v3.1 回滚快照 commit：`bd2283e`）
 - **唯一工作目录**：`/Users/qingchen/Downloads/隧检/tunnelcrew/`
-- **本地服务地址**：`http://127.0.0.1:8000/`（8000 端口 `uvicorn backend.app:app` 驻留运行中，托管最新 `web/dist/` 构建产物 `index-B93KZqWO.js` / `index-CXZ3hPPn.css`）
+- **本地服务地址**：
+  - 诊断工作台：`http://127.0.0.1:8000/?v=4.1.3`（v4.1.3 现代冷白三页式工作台，`index-DJh5MPCt.js` / `index-BCAT3omt.css`：首页默认「现场实拍影像独立评估（20 环零旧病害）」与「国标 81 环 / 上海地铁 582 环权威基准验算」彻底解耦，支持单图/多图/直接拖入文件夹/选择文件夹/数据表 1 步直达 + 网关瞬断连接池自愈重试 + 方案 A 触控板 3D 手势引擎）
+  - 产品落地页：`http://127.0.0.1:8000/landing/`（v1.0.3 独立工程化落地页，含 `landing/DESIGN.md`、`landing/MOTION.md`、真实 Three.js 81 环激光点云与实拍病害/真值物证交互）
 
 ## 已交付里程碑
 
@@ -25,6 +27,10 @@
    - **高可用模型网关（`backend/providers.py` + `agents.py` + `orchestrator.py`）**：主备自动故障转移链（`fallback_order`）、连续 3 次可恢复故障触发 60 秒熔断冷却（Circuit Breaker）、单次运行令牌预算护栏（`token_budget_per_run`，默认 60000）、按 `run_id` 复用的 `httpx.Client` 连接池与 `<300ms` 取消穿透，并修复多供应商弹窗状态徽章映射（`VERIFIED → 已连通`、`DEGRADED → 异常降级`、熔断倒计时与手动解除）。
    - **论文深度可视化与压测闭环**：启动幂等补齐 **上海地铁 582 环预置归档**（修复答辩第 3 幕 ID 为 `case2_shanghai582`）；新增 `POST /api/methods/tsi-pls-refit` 与 `POST /api/runs/stability-benchmark`；前端落地 `PaperMetricsPanel`（**云-Copula 五维分布 + `X1~X5` + `Θ` + 冲突度 `K`** 与 **TSI `3.97 vs 2.43` 量纲勘误 + 第 41 组在线 PLS 动态重拟合**）及 `StabilityBenchmarkModal`（3 轮 100% 比特级一致对比 *Nature Communications* 2026 DisasTeller）。
    - **验证结果**：`.venv/bin/pytest -q tests/` **16/16 通过（7.49s）**；前端新产物 `index-B93KZqWO.js`（354.42 kB）与 `index-CXZ3hPPn.css`（41.23 kB）；`ego lite` `1440×900` 与 `1280×800` 双视口实测 0 报错、0 溢出、0 黑名单词。
+6. **v4.0 现代冷白三页式工程工作台大改版（全绿）**：
+   - **视觉与信息架构重塑（`DESIGN.md` v4.0 + `MOTION.md` v4.0）**：配合 Google Stitch 与 `design-pipeline` 完成三轮方案收敛，经负责人确认选定「单轴三页式骨架 + 现代冷白工程画板（`#F5F7FA` / `#FFFFFF` / `#2563EB`）」；完整保留原版 Three.js 激光点云、错缝管片剖切、铁轨与 OpenCV 病害标框（底色适配深石板蓝 `#131B29`，支持一键放大全屏与二维展开），永久移除「3 分钟答辩引导模式」。
+   - **多智能体大白话协作与交互闭环修复**：解耦 `useTunnelCrew.ts` 与 `components/v4/` 七大工程模块（`TopNavBar`、`MultiAgentCard`、`VisionReviewBox`、`CodeDiffDialog`、`WorkbenchPage`、`ReportPage`、`ToolsPage`），以 100% 易懂中文呈现 4 步协作与「查出误差→打回重写→全部核对一致」闭环；同步补齐单张移除/一键清空照片、切算例自动清旧图、一键载入已有评估归档、清晰区分「历史归档预览 / 本次实时评估」、多图连续确认，并修复 `backend/agents.py` 报告 Markdown 缩进与历史报告术语残留。
+   - **验证结果**：`.venv/bin/pytest -q tests/` **16/16 通过（7.46s）**；前端新产物 `index-CsidrhLE.js`（150.82 kB）与 `index-BssFUusj.css`（44.00 kB）；`ego lite` `1440×900` 与 `1280×800` 双视口覆盖默认 2 轮协作页、全屏 3D、二维展开、照片挂载/宽画幅复核/移除、582 环预置载入、报告四级溯源展开及工具页三标签全态实测，实现 **0 横向溢出、0 `<12px` 小字、0 黑名单词、0 控制台报错**。改版前安全回滚点：`bd2283e`。
 
 ## 持续遵守的工程红线
 

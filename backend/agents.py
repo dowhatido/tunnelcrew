@@ -382,6 +382,10 @@ def build_deterministic_report(
         else ""
     )
 
+    sec_block = textwrap.indent("\n".join(sec_table_lines), "        ").lstrip()
+    high_ring_block = textwrap.indent("\n".join(high_ring_lines), "        ").lstrip()
+    photo_block = textwrap.indent("\n".join(photo_lines), "        ").lstrip()
+
     report_md = textwrap.dedent(
         f"""\
         # 盾构隧道结构健康评估报告（依据 T/CECS 788-2020 第 6.4.3 条）
@@ -409,7 +413,7 @@ def build_deterministic_report(
 
         ## 6. 逐环健康度评定、对策区段划分与三方法交叉对比分析
         ### 6.1 国标对策区段划分（第 5.0.9 条与表 5.0.10）
-        {chr(10).join(sec_table_lines)}
+        {sec_block}
 
         ### 6.2 三方法交叉诊断对比与空间粒度仲裁
         | 评价体系 | 评估结论 | 核心数值 | 空间粒度与工程含义 |
@@ -432,10 +436,10 @@ def build_deterministic_report(
 
         ## 9. 附录：重点环号清单、病害实拍索引与脱机复核说明
         ### 9.1 重点关注环号（4~5 级）
-        {chr(10).join(high_ring_lines)}
+        {high_ring_block}
 
         ### 9.2 现场病害照片索引（依据第 6.2.2 条编号）
-        {chr(10).join(photo_lines)}
+        {photo_block}
 
         ### 9.3 独立脱机复核说明
         - 本次交付已打包生成「脱机复算验证包（offline_bundle.zip）」，内含 `calc_agent.py`、`tunnel_sdk.py`、`input.json`、`rules.json` 与 `verify_result.json`。复核工程师解压后直接执行 `python3 calc_agent.py`，即可在完全脱离本系统的环境中复现逐项一致的评估结果。
@@ -504,6 +508,8 @@ def build_failure_report(
         f"- 第 {r.get('round')} 轮归因（{r.get('error_code')} → {r.get('target_agent')}）：{sanitize_sandbox_text(str(r.get('root_cause', '')))}；修复建议：{r.get('fix_instructions')}"
         for r in (reviews or [])
     ] or ["- 未触发归因打回流程。"]
+    diff_block = textwrap.indent("\n".join(diff_lines), "        ").lstrip()
+    rev_block = textwrap.indent("\n".join(rev_lines), "        ").lstrip()
     return textwrap.dedent(
         f"""\
         # 盾构隧道健康诊断失败分析报告
@@ -516,10 +522,10 @@ def build_failure_report(
         - 已执行轮次：{run_meta.get('rounds', 0)} 轮（系统硬上限 3 轮，严禁静默降级或捏造通过结论）
 
         ## 2. 独立验算与安全门禁偏差清单
-        {chr(10).join(diff_lines)}
+        {diff_block}
 
         ## 3. 归因路由记录
-        {chr(10).join(rev_lines)}
+        {rev_block}
 
         ## 4. 处置与恢复建议
         - 请核查输入台账列定义、物理量纲、模型凭据状态或规则库版本后重新发起诊断；

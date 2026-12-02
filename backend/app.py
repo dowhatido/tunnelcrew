@@ -13,7 +13,7 @@ from urllib.parse import urlparse
 
 import uvicorn
 from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.base import BaseHTTPMiddleware
 
@@ -25,6 +25,7 @@ from backend.storage import AuditStorage, PROJECT_ROOT, TERMINAL_STATES
 from backend.vision import DEMO_RAW_DIR, VISION_OUT_DIR, VisionService
 
 WEB_DIST_DIR = PROJECT_ROOT / "web" / "dist"
+LANDING_DIST_DIR = PROJECT_ROOT / "landing" / "dist"
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1", "[::1]", "testserver"})
 
 
@@ -705,7 +706,23 @@ def create_app(
             },
         )
 
-    # ---------------- 8. 静态托管前端构建产物 web/dist/ ----------------
+    # ---------------- 8. 静态托管落地页 landing/dist/ 与工作台 web/dist/ ----------------
+    @app.get("/landing")
+    def redirect_landing() -> RedirectResponse:
+        return RedirectResponse(url="/landing/", status_code=307)
+
+    @app.get("/landing/{sub_path:path}")
+    def serve_landing(sub_path: str) -> Any:
+        if LANDING_DIST_DIR.is_dir():
+            if sub_path:
+                cand = (LANDING_DIST_DIR / sub_path).resolve()
+                if cand.is_relative_to(LANDING_DIST_DIR.resolve()) and cand.is_file():
+                    return FileResponse(cand)
+            index_fp = LANDING_DIST_DIR / "index.html"
+            if index_fp.is_file():
+                return FileResponse(index_fp, headers={"Cache-Control": "no-cache, must-revalidate"})
+        return JSONResponse({"status": "ready", "message": "落地页静态资源待构建"}, status_code=404)
+
     if (WEB_DIST_DIR / "assets").is_dir():
         app.mount("/assets", StaticFiles(directory=str(WEB_DIST_DIR / "assets")), name="web-assets")
 

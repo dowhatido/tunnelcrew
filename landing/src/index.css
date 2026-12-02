@@ -1,0 +1,259 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --bg-canvas: #F4F7FB;
+  --surface: #FFFFFF;
+  --surface-subtle: #EEF3F9;
+  --optical-stage: #131B29;
+  --border: #DCE3EE;
+  --ink-primary: #0E1726;
+  --ink-secondary: #475569;
+  --ink-muted: #526075;
+  --accent: #2563EB;
+  --accent-hover: #1D4ED8;
+  --accent-soft: #EFF6FF;
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --dur-press: 140ms;
+  --dur-panel: 220ms;
+  --dur-reveal: 420ms;
+}
+
+/* Global hidden fallback per LAW.md §F */
+[hidden] {
+  display: none !important;
+}
+
+html {
+  background-color: var(--bg-canvas);
+  color: var(--ink-primary);
+  scroll-behavior: smooth;
+  overscroll-behavior: none;
+  -webkit-text-size-adjust: 100%;
+  -webkit-tap-highlight-color: transparent;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+}
+
+body {
+  margin: 0;
+  background-color: var(--bg-canvas);
+  color: var(--ink-primary);
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC',
+    'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif;
+  font-size: 15px;
+  line-height: 1.65;
+  overscroll-behavior: none;
+  overflow-x: clip;
+  -webkit-font-smoothing: antialiased;
+}
+
+button,
+a,
+[role='tab'] {
+  touch-action: manipulation;
+}
+
+button {
+  user-select: none;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+h1,
+h2 {
+  text-wrap: balance;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Subtle archival grain texture per STANDARDS.md §四 */
+.grain-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  pointer-events: none;
+  opacity: 0.024;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.78' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+/* Scroll progress indicator (modern-web-guidance: scroll-progress-indicator) */
+#scroll-progress-bar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 60;
+  width: 100%;
+  height: 2px;
+  background-color: var(--accent);
+  transform-origin: 0 50%;
+  transform: scaleX(0);
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #scroll-progress-bar {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  @supports (animation-timeline: scroll()) {
+    @keyframes tc-scroll-progress {
+      from {
+        transform: scaleX(0);
+      }
+      to {
+        transform: scaleX(1);
+      }
+    }
+
+    #scroll-progress-bar {
+      animation: tc-scroll-progress auto linear;
+      animation-timeline: scroll(root);
+    }
+  }
+}
+
+/* Tactile press feedback (140ms ease-out, compositor-only) */
+.tc-btn {
+  transition:
+    background-color var(--dur-press) var(--ease-out),
+    border-color var(--dur-press) var(--ease-out),
+    color var(--dur-press) var(--ease-out),
+    transform var(--dur-press) var(--ease-out);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .tc-btn:active:not(:disabled) {
+    transform: scale(0.97);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tc-btn {
+    transition:
+      background-color var(--dur-press) ease,
+      border-color var(--dur-press) ease,
+      color var(--dur-press) ease;
+  }
+}
+
+/* Precision surface elevation (tinted shadow, no raw black) */
+.tc-panel {
+  background-color: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow:
+    0 1px 2px rgba(14, 23, 38, 0.04),
+    0 14px 32px -20px rgba(14, 23, 38, 0.14);
+}
+
+.optical-stage-shell {
+  content-visibility: auto;
+  contain-intrinsic-size: auto none auto 480px;
+}
+
+/* Section reveal: opt into transform+opacity motion only under no-preference */
+.reveal-block {
+  opacity: 1;
+  transform: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .reveal-block[data-revealed='false'] {
+    opacity: 0;
+    transform: translateY(20px);
+  }
+
+  .reveal-block[data-revealed='true'] {
+    opacity: 1;
+    transform: translateY(0);
+    transition:
+      opacity var(--dur-reveal) var(--ease-out),
+      transform var(--dur-reveal) var(--ease-out);
+  }
+}
+
+/* Subtle panel content transition on interactive tab/case change */
+.panel-swap {
+  transition: opacity var(--dur-panel) var(--ease-out);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes tc-panel-in {
+    from {
+      opacity: 0;
+      transform: translateY(6px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  .panel-swap {
+    animation: tc-panel-in var(--dur-panel) var(--ease-out);
+  }
+}
+
+/* Native <dialog> discrete top-layer transition */
+dialog.tc-dialog {
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background-color: var(--surface);
+  color: var(--ink-primary);
+  max-width: min(640px, calc(100vw - 32px));
+  width: 100%;
+  box-shadow: 0 24px 60px -20px rgba(14, 23, 38, 0.28);
+  opacity: 0;
+  transform: scale(0.96);
+  transition:
+    opacity var(--dur-panel) var(--ease-out),
+    transform var(--dur-panel) var(--ease-out),
+    display var(--dur-panel),
+    overlay var(--dur-panel);
+  transition-behavior: allow-discrete;
+}
+
+dialog.tc-dialog[open] {
+  opacity: 1;
+  transform: scale(1);
+}
+
+@starting-style {
+  dialog.tc-dialog[open] {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+}
+
+dialog.tc-dialog::backdrop {
+  background-color: rgba(14, 23, 38, 0.48);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  dialog.tc-dialog {
+    transform: none;
+    transition: opacity 120ms ease, display 120ms, overlay 120ms;
+    transition-behavior: allow-discrete;
+  }
+
+  @starting-style {
+    dialog.tc-dialog[open] {
+      opacity: 0;
+      transform: none;
+    }
+  }
+}

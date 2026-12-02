@@ -1,0 +1,106 @@
+{
+  "schema": "design-pipeline.workflow-state.v1",
+  "deliverable": "web",
+  "tier": "standard",
+  "mode": "brief",
+  "director": null,
+  "assistedBy": "Antigravity (Gemini)",
+  "decisions": {
+    "intake": {
+      "answer": "对象：TunnelCrew 盾构隧道多智能体健康诊断系统工程级产品落地页（独立工程目录 tunnelcrew/landing/，挂载 /landing 路由，不动 v4.0 工作台）。\n受众：地铁盾构运维工程方与竞赛/科研评审专家（兼顾桌面 1440x900 / 1280x800 与移动端 375x812）。\n气质与定调：register=brand · SOUL=7 · SPECTACLE=7 · DENSITY=5；冷白精密测绘仪器风格（#F5F7FA 画布、#FFFFFF 实色承载面、#2563EB 单精密钴蓝强调色、#131B29 深石板蓝 Three.js 真实激光点云首屏引擎），用真实 81 环/582 环真值数据、实拍病害影像与 4 步多智能体查错重算物证叙事。\nReal brands: none\n未决边界与分工：流程与文档合成、视觉实现及多视口真机核查由 Agent 推进，最终视觉验收归项目负责人。",
+      "playback": "confirmed",
+      "by": "owner"
+    },
+    "playbacks": [
+      {
+        "verdict": "accept",
+        "at": "2026-12-01T10:48:12.618Z",
+        "by": "owner"
+      }
+    ],
+    "roles": [
+      {
+        "stage": "intake",
+        "by": "owner",
+        "verdict": "accept",
+        "answer": "对象：TunnelCrew 盾构隧道多智能体健康诊断系统工程级产品落地页（独立工程目录 tunnelcrew/landing/，挂载 /landing 路由，不动 v4.0 工作台）。\n受众：地铁盾构运维工程方与竞赛/科研评审专家（兼顾桌面 1440x900 / 1280x800 与移动端 375x812）。\n气质与定调：register=brand · SOUL=7 · SPECTACLE=7 · DENSITY=5；冷白精密测绘仪器风格（#F5F7FA 画布、#FFFFFF 实色承载面、#2563EB 单精密钴蓝强调色、#131B29 深石板蓝 Three.js 真实激光点云首屏引擎），用真实 81 环/582 环真值数据、实拍病害影像与 4 步多智能体查错重算物证叙事。\nReal brands: none\n未决边界与分工：流程与文档合成、视觉实现及多视口真机核查由 Agent 推进，",
+        "at": "2026-12-01T10:48:12.621Z"
+      },
+      {
+        "stage": "creative-intent",
+        "by": "owner",
+        "verdict": "accept",
+        "answer": "对象：TunnelCrew 盾构隧道多智能体健康诊断系统工程级产品落地页（独立工程目录 tunnelcrew/landing/，挂载 /landing 路由，不动 v4.0 工作台）。\n受众：地铁盾构运维工程方与竞赛/科研评审专家（兼顾桌面 1440x900 / 1280x800 与移动端 375x812）。\n气质与定调：register=brand · SOUL=7 · SPECTACLE=7 · DENSITY=5；冷白精密测绘仪器风格（#F5F7FA 画布、#FFFFFF 实色承载面、#2563EB 单精密钴蓝强调色、#131B29 深石板蓝 Three.js 真实激光点云首屏引擎），用真实 81 环/582 环真值数据、实拍病害影像与 4 步多智能体查错重算物证叙事。\nReal brands: none\n未决边界与分工：流程与文档合成、视觉实现及多视口真机核查由 Agent 推进，最终视觉验收归项目负责人。",
+        "at": "2026-12-01T10:48:12.621Z"
+      },
+      {
+        "stage": "reference",
+        "by": "agent",
+        "agent": "Antigravity (Gemini)",
+        "answer": "none",
+        "at": "2026-12-01T10:48:56.524Z"
+      }
+    ],
+    "reference": "none"
+  },
+  "gates": {},
+  "rules": [
+    {
+      "text": "禁止 AI 紫光暗黑大屏与暖纸文艺衬线双层俗套",
+      "from": "anti-goal 1",
+      "scope": "project"
+    },
+    {
+      "text": "禁止假截图、编造数字、em-dash、emoji、技术黑话及开发态文案",
+      "from": "anti-goal 2",
+      "scope": "project"
+    },
+    {
+      "text": "禁止改动已验收通过的 v4.0 工作台核心组件与 DESIGN.md",
+      "from": "anti-goal 3",
+      "scope": "project"
+    }
+  ],
+  "createdAt": "2026-12-01T10:47:47.010Z",
+  "delegation": {
+    "intake": {
+      "to": "owner",
+      "set": "default"
+    },
+    "reference": {
+      "to": "agent",
+      "set": "default"
+    },
+    "concept": {
+      "to": "owner",
+      "set": "default"
+    },
+    "components": {
+      "to": "agent",
+      "set": "default"
+    },
+    "description": {
+      "to": "agent",
+      "set": "default"
+    },
+    "section": {
+      "to": "agent",
+      "set": "default"
+    },
+    "review": {
+      "to": "owner",
+      "locked": true,
+      "set": "default"
+    },
+    "deliver": {
+      "to": "agent",
+      "set": "default"
+    },
+    "creative-intent": {
+      "to": "owner",
+      "locked": true,
+      "set": "default"
+    }
+  },
+  "updatedAt": "2026-12-01T10:48:56.525Z"
+}

@@ -27,6 +27,9 @@ data/providers.json
 !.env.example
 *.log
 
-# 系统杂项
+# 系统杂项与临时设计预览缓存
 .DS_Store
 Thumbs.db
+.stitch/
+direction-preview.json
+direction-previews/

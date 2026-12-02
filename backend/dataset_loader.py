@@ -49,6 +49,49 @@ KNOWN_DEFECT_TYPES = frozenset(
     }
 )
 BUILTIN_IDS = ("case1_cecs81", "case2_shanghai582", "case3_boundary_redline")
+PHOTO_ONLY_DATASET_ID = "photo_only_clean"
+
+
+def build_photo_only_dataset() -> dict[str, Any]:
+    """纯净无历史病害的 20 环标准盾构区段，专供「仅上传现场照片」独立诊断，绝不混入国标例题旧病害。"""
+    all_rings = list(range(1, 21))
+    canonical_payload = {
+        "dataset_id": PHOTO_ONLY_DATASET_ID,
+        "name": "现场实拍影像独立评估",
+        "outer_diameter_mm": 6200.0,
+        "inner_diameter_mm": 5500.0,
+        "ring_width_mm": 1200.0,
+        "joint_type": "staggered",
+        "all_rings": all_rings,
+        "records": [],
+        "summary_metrics": None,
+    }
+    canonical_bytes = json.dumps(canonical_payload, sort_keys=True, ensure_ascii=False).encode("utf-8")
+    input_sha256 = hashlib.sha256(canonical_bytes).hexdigest()
+    summary = {
+        "dataset_id": PHOTO_ONLY_DATASET_ID,
+        "name": "现场实拍影像独立评估",
+        "description": "纯净标准盾构隧道区段（无历史病害记录），仅依据本次上传的现场病害照片执行视觉测宽、定级与三维定位。",
+        "source": "用户现场实拍影像",
+        "is_builtin": True,
+        "ring_count": len(all_rings),
+        "ring_min": all_rings[0],
+        "ring_max": all_rings[-1],
+        "all_rings": all_rings,
+        "record_count": 0,
+        "outer_diameter_mm": 6200.0,
+        "ring_width_mm": 1200.0,
+        "joint_type": "staggered",
+        "input_sha256": input_sha256,
+        "has_summary_metrics": False,
+        "zero_value_count": 0,
+        "null_value_count": 0,
+        "missing_rate": 0.0,
+        "unknown_defect_count": 0,
+        "unknown_defects": [],
+        "warnings": [],
+    }
+    return {"summary": summary, "payload": canonical_payload}
 
 
 class DatasetValidationError(ValueError):
@@ -450,7 +493,7 @@ class DatasetRepository:
         )
 
     def list_datasets(self) -> list[dict[str, Any]]:
-        items: list[dict[str, Any]] = []
+        items: list[dict[str, Any]] = [build_photo_only_dataset()["summary"]]
         for did in BUILTIN_IDS:
             if (self.datasets_dir / f"{did}.csv").is_file():
                 items.append(self.load_builtin(did)["summary"])
@@ -459,6 +502,8 @@ class DatasetRepository:
         return items
 
     def get_dataset(self, dataset_id: str) -> dict[str, Any]:
+        if dataset_id == PHOTO_ONLY_DATASET_ID:
+            return build_photo_only_dataset()
         if dataset_id in self._uploaded_cache:
             return self._uploaded_cache[dataset_id]
         if (self.datasets_dir / f"{dataset_id}.csv").is_file():

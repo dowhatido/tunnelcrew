@@ -666,7 +666,7 @@ class LVLMOpenCVDetector(BaseDefectDetector):
                 temperature=0.0,
                 max_tokens=1536,
                 timeout_s=25.0,
-                max_retries=0,
+                max_retries=1,
                 response_format={"type": "json_object"},
             )
             return _extract_json_block(res["content"])

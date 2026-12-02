@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
-import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { DEFECT_TYPE_LABELS } from '../constants';
 import type {
   CountermeasureSection,
@@ -228,7 +227,7 @@ function buildCvTargets(
       ? `面积 ${item.measurements.area_m2.toFixed(2)}㎡`
       : item.mm_per_pixel == null
       ? '无标尺'
-      : `置信 ${confPct}%`;
+      : '影像标定';
     targets.push({
       id: `cv-vis-${item.photo_id}`,
       ringId: item.ring_id,
@@ -308,11 +307,21 @@ interface InstanceMeta {
   isCutawaySector: boolean;
 }
 
+interface CameraRig {
+  target: THREE.Vector3;
+  minDistance: number;
+  maxDistance: number;
+  minPolarAngle: number;
+  maxPolarAngle: number;
+  update: () => void;
+  dispose: () => void;
+}
+
 interface EngineContext {
   renderer: THREE.WebGLRenderer;
   scene: THREE.Scene;
   camera: THREE.PerspectiveCamera;
-  controls: OrbitControls;
+  controls: CameraRig;
   raycaster: THREE.Raycaster;
   pointer: THREE.Vector2;
   tunnelGroup: THREE.Group;
@@ -358,7 +367,7 @@ interface EngineContext {
   syncMode: () => void;
   syncCvDom: (targets: CvTargetItem[]) => void;
   syncSectionBracket: (sections: CountermeasureSection[]) => void;
-  focusRing: (ringId: number, instant?: boolean) => void;
+  focusRing: (ringId: number, instant?: boolean, keepAngle?: boolean) => void;
   setCameraPreset: (isEntry: boolean, instant?: boolean) => void;
   resizeNow: () => void;
 }
@@ -432,27 +441,36 @@ export const TunnelCanvas3D: React.FC<TunnelCanvas3DProps> = ({
       return;
     }
 
-    const w0 = Math.max(container.clientWidth || window.innerWidth, 640);
-    const h0 = Math.max(container.clientHeight || window.innerHeight, 480);
+    const w0 = Math.max(container.clientWidth || window.innerWidth, 480);
+    const h0 = Math.max(container.clientHeight || 360, 280);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.setSize(w0, h0, false);
-    renderer.setClearColor(0x090b0f, 1);
+    renderer.setClearColor(0x131b29, 1);
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.12;
+    renderer.toneMappingExposure = 1.18;
 
     const scene = new THREE.Scene();
-    scene.fog = new THREE.FogExp2(0x090b0f, 0.0115);
+    scene.fog = new THREE.FogExp2(0x131b29, 0.0105);
 
     const camera = new THREE.PerspectiveCamera(36, w0 / h0, 0.2, 340);
     camera.position.set(21.5, 6.4, 44.5);
 
-    const controls = new OrbitControls(camera, canvas);
-    controls.enableDamping = true;
-    controls.dampingFactor = 0.075;
-    controls.minDistance = 6.5;
-    controls.maxDistance = 120;
-    controls.maxPolarAngle = Math.PI * 0.56;
-    controls.target.set(-4.2, -0.45, 7.5);
+    const target = new THREE.Vector3(-4.2, -0.45, 7.5);
+    const controls: CameraRig = {
+      target,
+      minDistance: 2.4,
+      maxDistance: 140,
+      minPolarAngle: 0.06,
+      maxPolarAngle: Math.PI * 0.88,
+      update() {
+        camera.lookAt(target);
+        camera.updateMatrixWorld();
+      },
+      dispose() {
+        // custom listeners cleaned up below
+      },
+    };
+    controls.update();
 
     scene.add(new THREE.HemisphereLight(0xb8d0ee, 0x141923, 0.72));
     const keyLight = new THREE.DirectionalLight(0xeef5ff, 1.44);
@@ -552,12 +570,20 @@ export const TunnelCanvas3D: React.FC<TunnelCanvas3DProps> = ({
           );
         }
       },
-      focusRing(ringId, instant = false) {
+      focusRing(ringId, instant = false, keepAngle = false) {
         const z = ctx.ringZMap.get(ringId);
         if (z === undefined) return;
         if (ctx.selectionGroup) {
           ctx.selectionGroup.position.z = z;
           ctx.selectionGroup.visible = true;
+        }
+        const nextTarget = new THREE.Vector3(0.1, 0.0, z);
+        if (keepAngle) {
+          const offset = camera.position.clone().sub(controls.target);
+          const dist = THREE.MathUtils.clamp(offset.length(), 6.0, 28.0);
+          offset.setLength(dist);
+          ctx.moveCamera(nextTarget.clone().add(offset), nextTarget, instant ? 0 : 340);
+          return;
         }
         ctx.moveCamera(
           new THREE.Vector3(12.8, 4.0, z + 11.0),
@@ -1058,26 +1084,224 @@ export const TunnelCanvas3D: React.FC<TunnelCanvas3DProps> = ({
     const ro = new ResizeObserver(() => ctx.resizeNow());
     ro.observe(container);
 
-    const onPointerDown = () => {
-      ctx.orbitAnim = null;
-    };
-    canvas.addEventListener('pointerdown', onPointerDown);
+    // 方案 A · 零延迟 1:1 Mac 触控板手势引擎（对齐 Figma / Apple 地图 / Spline 触控板标准）：
+    // - 双指滑动（wheel 无 ctrlKey）：1:1 丝滑平移画布，天然衔接 macOS 系统惯性顺着长隧道浏览
+    // - 三指拖移 / 按住左键拖动：零惯性 1:1 直接抓着隧道旋转，起始自动对齐前方隧道景深轴心（绝不甩飞）
+    // - 双指捏合（wheel 有 ctrlKey）：以光标落点为中心指哪缩放
+    // - 右键拖动：鼠标备用 1:1 平移
+    let downX = 0;
+    let downY = 0;
+    let lastX = 0;
+    let lastY = 0;
+    let activePointerId: number | null = null;
+    let downButton = -1;
+    let hasDragged = false;
 
-    const onClick = (ev: MouseEvent) => {
-      if (ctx.isEntryView || !ctx.segmentMesh) return;
+    const spherical = new THREE.Spherical();
+    const orbitOffset = new THREE.Vector3();
+    const camRight = new THREE.Vector3();
+    const camUp = new THREE.Vector3();
+    const panShift = new THREE.Vector3();
+    const rayDir = new THREE.Vector3();
+    const camDir = new THREE.Vector3();
+    const cursorWorld = new THREE.Vector3();
+    const axisPt = new THREE.Vector3();
+
+    // 零跳变自动对齐旋转轴心深度到前方隧道中轴线（防止平移后再旋转时把隧道甩出屏外）
+    const alignPivotDepthToTunnel = () => {
+      camera.updateMatrixWorld();
+      camera.getWorldDirection(camDir);
+
+      // 计算相机视线与隧道中轴线段 (0, 0, zMin..zMax) 的最近点 Z
+      const ox = camera.position.x;
+      const oy = camera.position.y;
+      const oz = camera.position.z;
+      const dx = camDir.x;
+      const dy = camDir.y;
+      const dz = camDir.z;
+      const denom = 1 - dz * dz;
+      let targetZ = controls.target.z;
+      if (denom > 1e-4) {
+        const s = -(ox * dx + oy * dy) / denom;
+        targetZ = oz + dz * s;
+      }
+      targetZ = THREE.MathUtils.clamp(targetZ, ctx.zMin, ctx.zMax);
+      axisPt.set(0, 0, targetZ);
+
+      // 投影到当前相机正前方射线上，保证 controls.target 精确落于视线内 -> 0 像素跳变
+      const forwardDepth = axisPt.sub(camera.position).dot(camDir);
+      if (forwardDepth > 1.5) {
+        const clampedDepth = THREE.MathUtils.clamp(forwardDepth, controls.minDistance, controls.maxDistance);
+        controls.target.copy(camera.position).addScaledVector(camDir, clampedDepth);
+      }
+    };
+
+    const applyOrbitDelta = (deltaTheta: number, deltaPhi: number) => {
+      orbitOffset.copy(camera.position).sub(controls.target);
+      spherical.setFromVector3(orbitOffset);
+      spherical.theta += deltaTheta;
+      spherical.phi = THREE.MathUtils.clamp(
+        spherical.phi + deltaPhi,
+        controls.minPolarAngle,
+        controls.maxPolarAngle
+      );
+      orbitOffset.setFromSpherical(spherical);
+      camera.position.copy(controls.target).add(orbitOffset);
+      controls.update();
+    };
+
+    const applyPanDelta = (dx: number, dy: number) => {
+      const dist = camera.position.distanceTo(controls.target);
+      const refDist = THREE.MathUtils.clamp(dist, 5, 34);
+      const halfH = Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5)) * refDist;
+      const normH = Math.max(container.clientHeight, 520);
+      const worldPerPx = ((2 * halfH) / normH) * 0.65;
+
+      camera.updateMatrixWorld();
+      camRight.setFromMatrixColumn(camera.matrixWorld, 0);
+      camUp.setFromMatrixColumn(camera.matrixWorld, 1);
+
+      panShift
+        .copy(camRight)
+        .multiplyScalar(-dx * worldPerPx)
+        .addScaledVector(camUp, dy * worldPerPx);
+
+      camera.position.add(panShift);
+      controls.target.add(panShift);
+      controls.update();
+    };
+
+    const onPointerDown = (ev: PointerEvent) => {
+      if (ev.button !== 0 && ev.button !== 2) return;
+      ctx.orbitAnim = null;
+      downX = ev.clientX;
+      downY = ev.clientY;
+      lastX = ev.clientX;
+      lastY = ev.clientY;
+      downButton = ev.button;
+      activePointerId = ev.pointerId;
+      hasDragged = false;
+      if (ev.button === 0) {
+        alignPivotDepthToTunnel();
+      }
+      try {
+        canvas.setPointerCapture(ev.pointerId);
+      } catch {
+        // ignore if pointer cannot be captured
+      }
+    };
+
+    const onPointerMove = (ev: PointerEvent) => {
+      if (activePointerId !== ev.pointerId || downButton === -1) return;
+      const stepDx = ev.clientX - lastX;
+      const stepDy = ev.clientY - lastY;
+      lastX = ev.clientX;
+      lastY = ev.clientY;
+
+      if (!hasDragged && Math.hypot(ev.clientX - downX, ev.clientY - downY) > 4) {
+        hasDragged = true;
+        hud.dataset.dragging = 'true';
+      }
+
+      if (downButton === 0) {
+        // 三指拖移 / 按住左键拖动 -> 零惯性 1:1 直接抓着隧道旋转
+        applyOrbitDelta(-stepDx * 0.0046, -stepDy * 0.004);
+      } else if (downButton === 2) {
+        // 右键拖动 -> 鼠标备用 1:1 平移
+        applyPanDelta(stepDx, stepDy);
+      }
+    };
+
+    const onPointerUp = (ev: PointerEvent) => {
+      if (activePointerId !== null && ev.pointerId !== activePointerId) return;
+      if (activePointerId !== null) {
+        try {
+          if (canvas.hasPointerCapture(activePointerId)) {
+            canvas.releasePointerCapture(activePointerId);
+          }
+        } catch {
+          // ignore
+        }
+      }
+      activePointerId = null;
+      downButton = -1;
+      hud.dataset.dragging = 'false';
+    };
+
+    const onContextMenu = (ev: MouseEvent) => {
+      ev.preventDefault();
+    };
+
+    const handleTrackpadWheel = (ev: WheelEvent) => {
+      ev.preventDefault();
+      ctx.orbitAnim = null;
+
+      if (ev.ctrlKey) {
+        // 双指捏合缩放（指哪放哪，平滑克制）
+        const dy = THREE.MathUtils.clamp(ev.deltaY, -28, 28);
+        const scale = Math.exp(dy * 0.009);
+        const rect = canvas.getBoundingClientRect();
+        const ndcX = ((ev.clientX - rect.left) / rect.width) * 2 - 1;
+        const ndcY = -((ev.clientY - rect.top) / rect.height) * 2 + 1;
+
+        orbitOffset.copy(camera.position).sub(controls.target);
+        const curDist = orbitOffset.length();
+        const nextDist = THREE.MathUtils.clamp(curDist * scale, controls.minDistance, controls.maxDistance);
+        const actualScale = nextDist / Math.max(curDist, 0.0001);
+
+        rayDir.set(ndcX, ndcY, 0.5).unproject(camera).sub(camera.position).normalize();
+        camera.getWorldDirection(camDir);
+        const denom = rayDir.dot(camDir);
+        if (Math.abs(denom) > 1e-4) {
+          const tPlane = controls.target.clone().sub(camera.position).dot(camDir) / denom;
+          if (tPlane > 0) {
+            cursorWorld.copy(camera.position).addScaledVector(rayDir, tPlane);
+            controls.target.lerp(cursorWorld, 1 - actualScale);
+          }
+        }
+        orbitOffset.multiplyScalar(actualScale);
+        camera.position.copy(controls.target).add(orbitOffset);
+        controls.update();
+        return;
+      }
+
+      // 双指滑动 -> 1:1 丝滑平移画布（对齐 Figma / 地图自然滚动方向与原生惯性）
+      const dx = THREE.MathUtils.clamp(ev.deltaX, -100, 100);
+      const dy = THREE.MathUtils.clamp(ev.deltaY, -100, 100);
+      applyPanDelta(-dx, -dy);
+    };
+
+    canvas.addEventListener('pointerdown', onPointerDown);
+    canvas.addEventListener('pointermove', onPointerMove);
+    canvas.addEventListener('pointerup', onPointerUp);
+    canvas.addEventListener('pointercancel', onPointerUp);
+    canvas.addEventListener('contextmenu', onContextMenu);
+    canvas.addEventListener('wheel', handleTrackpadWheel, { passive: false });
+    hud.addEventListener('wheel', handleTrackpadWheel, { passive: false });
+
+    const pickRingAt = (clientX: number, clientY: number) => {
+      if (!ctx.segmentMesh) return null;
       const rect = canvas.getBoundingClientRect();
-      ctx.pointer.x = ((ev.clientX - rect.left) / rect.width) * 2 - 1;
-      ctx.pointer.y = -((ev.clientY - rect.top) / rect.height) * 2 + 1;
+      ctx.pointer.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+      ctx.pointer.y = -((clientY - rect.top) / rect.height) * 2 + 1;
       ctx.raycaster.setFromCamera(ctx.pointer, camera);
       const hits = ctx.raycaster.intersectObject(ctx.segmentMesh, false);
       if (hits.length > 0 && hits[0].instanceId !== undefined) {
         const meta = ctx.instanceMeta[hits[0].instanceId];
-        if (meta && !meta.isCutawaySector) {
-          ctx.focusRing(meta.ringId);
-          onSelectRingRef.current(meta.ringId, meta.blockId);
-        }
+        if (meta && !meta.isCutawaySector) return meta;
+      }
+      return null;
+    };
+
+    const onClick = (ev: MouseEvent) => {
+      if (ctx.isEntryView || hasDragged) return;
+      const meta = pickRingAt(ev.clientX, ev.clientY);
+      if (meta) {
+        ctx.focusRing(meta.ringId, false, true);
+        onSelectRingRef.current(meta.ringId, meta.blockId);
       }
     };
+
     canvas.addEventListener('click', onClick);
 
     const clock = new THREE.Clock();
@@ -1117,10 +1341,10 @@ export const TunnelCanvas3D: React.FC<TunnelCanvas3DProps> = ({
         const h = container.clientHeight;
         if (w < 60 || h < 60) return;
 
-        const leftBound = ctx.isEntryView ? Math.min(w * 0.42, 560) : 16;
-        const rightBound = w - 216;
-        const topBound = ctx.isEntryView ? 76 : 96;
-        const bottomBound = h - 76;
+        const leftBound = 14;
+        const rightBound = Math.max(120, w - 190);
+        const topBound = 36;
+        const bottomBound = Math.max(100, h - 34);
         const placed: Array<{ l: number; t: number; r: number; b: number }> = [];
 
         for (const t of ctx.cvTargets) {
@@ -1182,6 +1406,12 @@ export const TunnelCanvas3D: React.FC<TunnelCanvas3DProps> = ({
       cancelAnimationFrame(rafId);
       ro.disconnect();
       canvas.removeEventListener('pointerdown', onPointerDown);
+      canvas.removeEventListener('pointermove', onPointerMove);
+      canvas.removeEventListener('pointerup', onPointerUp);
+      canvas.removeEventListener('pointercancel', onPointerUp);
+      canvas.removeEventListener('contextmenu', onContextMenu);
+      canvas.removeEventListener('wheel', handleTrackpadWheel);
+      hud.removeEventListener('wheel', handleTrackpadWheel);
       canvas.removeEventListener('click', onClick);
       controls.dispose();
       renderer.dispose();
@@ -1268,7 +1498,7 @@ export const TunnelCanvas3D: React.FC<TunnelCanvas3DProps> = ({
   useEffect(() => {
     const ctx = engineRef.current;
     if (!ctx || focusRingNonce === 0 || selectedRingId === null) return;
-    ctx.focusRing(selectedRingId, false);
+    ctx.focusRing(selectedRingId, false, true);
   }, [focusRingNonce, selectedRingId]);
 
   useEffect(() => {
@@ -1291,7 +1521,11 @@ export const TunnelCanvas3D: React.FC<TunnelCanvas3DProps> = ({
         className="stage-backdrop absolute inset-0 z-0 h-full w-full"
         aria-label="三维盾构隧道激光点云画布"
       >
-        <canvas ref={canvasRef} id="webgl-canvas" className="block h-full w-full cursor-grab active:cursor-grabbing" />
+        <canvas
+          ref={canvasRef}
+          id="webgl-canvas"
+          className="block h-full w-full cursor-grab active:cursor-grabbing"
+        />
       </div>
       <div
         ref={hudRef}
